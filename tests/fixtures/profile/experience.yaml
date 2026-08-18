@@ -1,0 +1,28 @@
+experience:
+  - id: example_labs
+    employer: Example Labs
+    title: Software Engineer
+    location: Example City, CA
+    start_date: 2022-02-01
+    end_date: null
+    current: true
+    bullets:
+      - id: pipeline
+        text: Built a Python batch pipeline for fictional product analytics data.
+      - id: testing
+        text: Added automated tests for a fictional internal reporting service.
+    technologies:
+      - Python
+      - SQLite
+  - id: sample_systems
+    employer: Sample Systems
+    title: Junior Developer
+    location: Example City, CA
+    start_date: 2020-06-01
+    end_date: 2022-01-15
+    current: false
+    bullets:
+      - id: api
+        text: Maintained a fictional internal HTTP API.
+    technologies:
+      - Python

@@ -43,3 +43,11 @@ tailoring, extension-oriented sources, and PDF verification. Implement them inde
 
 **Why:** LocalJobAgent targets Codex-assisted development, US ATS sources, a local LLM, structured data,
 and durable persistence. Those needs justify a different implementation rather than a fork.
+
+## ADR-007: Explicit record IDs anchor provenance
+
+**Decision:** Require stable snake-case IDs on repeating candidate records and evidence bullets. Build
+provenance paths from IDs rather than YAML list positions.
+
+**Why:** Users routinely reorder experience and bullets while tailoring. Position-based identifiers would
+silently point at different facts; explicit IDs survive reordering and make dangling references detectable.

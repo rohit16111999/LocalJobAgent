@@ -1,0 +1,11 @@
+skill_groups:
+  - id: languages
+    name: Programming languages
+    skills:
+      - Python
+      - SQL
+  - id: practices
+    name: Engineering practices
+    skills:
+      - Automated testing
+      - API design

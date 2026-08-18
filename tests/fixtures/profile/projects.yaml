@@ -1,0 +1,13 @@
+projects:
+  - id: fictional_tracker
+    name: Fictional Issue Tracker
+    summary: A fictional local-first issue tracking project used only for tests.
+    url: https://example.invalid/fictional-tracker
+    start_date: 2021-03-01
+    end_date: 2021-08-01
+    bullets:
+      - id: storage
+        text: Designed a SQLite schema and command-line interface.
+    technologies:
+      - Python
+      - SQLite

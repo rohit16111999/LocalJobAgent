@@ -1,0 +1,7 @@
+work_authorizations:
+  - id: us
+    country: United States
+    status: Fictional test citizen
+    requires_sponsorship_now: false
+    requires_sponsorship_future: false
+    explanation: This is fictional test data and not a real authorization claim.

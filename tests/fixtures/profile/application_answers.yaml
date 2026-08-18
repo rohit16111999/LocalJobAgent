@@ -1,0 +1,8 @@
+application_answers:
+  - id: us_sponsorship
+    question: Will you require employment sponsorship?
+    answer: No, according to this fictional test profile.
+    kind: invariant_fact
+    source_ids:
+      - work_authorizations.us.requires_sponsorship_now
+      - work_authorizations.us.requires_sponsorship_future

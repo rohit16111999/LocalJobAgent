@@ -3,7 +3,7 @@
 ## Candidate source model
 
 Candidate facts are split across human-editable YAML documents in `profile/`. Every addressable fact has
-a stable path-like source identifier, for example `experience.acme.role_1.bullets.0`. Generated claims use:
+a stable path-like source identifier, for example `experience.acme.bullets.pipeline.text`. Generated claims use:
 
 ```json
 {
@@ -15,6 +15,15 @@ a stable path-like source identifier, for example `experience.acme.role_1.bullet
 
 Verification means the wording is entailed by the referenced local facts; it does not mean a third party
 independently confirmed the underlying history.
+
+Record and bullet IDs are explicit snake-case identifiers. Provenance paths use those IDs rather than list
+positions—for example, `experience.example_labs.bullets.pipeline.text`—so reordering a YAML list does not
+invalidate evidence links. The loader rejects duplicate record IDs and dangling references in STAR stories
+or reusable application answers.
+
+The profile consists of eleven required documents: identity, education, experience, projects, skills,
+certifications, work authorization, preferences, behavioral profile, STAR stories, and application answers.
+Unknown fields are rejected to surface misspellings instead of silently discarding candidate facts.
 
 ## Planned relational entities
 

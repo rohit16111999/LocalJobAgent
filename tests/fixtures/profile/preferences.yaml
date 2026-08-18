@@ -1,0 +1,13 @@
+preferences:
+  target_titles:
+    - Software Engineer
+  target_locations:
+    - Example City, CA
+  workplace_types:
+    - hybrid
+    - remote
+  employment_types:
+    - full_time
+  minimum_base_salary_usd: 90000
+  willing_to_relocate: false
+  excluded_companies: []

@@ -1,0 +1,10 @@
+education:
+  - id: example_state_bs
+    institution: Example State University
+    degree: Bachelor of Science
+    field_of_study: Computer Science
+    location: Example City, CA
+    start_date: 2016-09-01
+    end_date: 2020-05-15
+    details:
+      - Completed a fictional capstone on reliable data processing.

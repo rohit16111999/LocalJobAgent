@@ -1,0 +1,8 @@
+certifications:
+  - id: fictional_python
+    name: Fictional Python Practitioner
+    issuer: Example Certification Board
+    issued_date: 2023-01-10
+    expires_date: null
+    credential_id: TEST-ONLY-001
+    credential_url: https://example.invalid/credentials/TEST-ONLY-001

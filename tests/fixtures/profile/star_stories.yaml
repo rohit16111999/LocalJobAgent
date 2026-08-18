@@ -1,0 +1,14 @@
+star_stories:
+  - id: pipeline_reliability
+    title: Improving a fictional data pipeline
+    situation: A fictional batch pipeline had inconsistent test coverage.
+    task: Improve confidence in changes without inventing production metrics.
+    actions:
+      - Added deterministic fixtures.
+      - Added failure-path tests.
+    result: The fictional team gained repeatable regression checks.
+    competencies:
+      - Testing
+      - Ownership
+    evidence_source_ids:
+      - experience.example_labs.bullets.testing.text

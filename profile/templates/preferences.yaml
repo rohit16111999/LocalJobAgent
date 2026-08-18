@@ -1,0 +1,8 @@
+preferences:
+  target_titles: []
+  target_locations: []
+  workplace_types: []
+  employment_types: []
+  minimum_base_salary_usd: null
+  willing_to_relocate: null
+  excluded_companies: []

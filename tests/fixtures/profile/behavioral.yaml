@@ -1,0 +1,10 @@
+behavioral:
+  strengths:
+    - Explains technical tradeoffs clearly.
+  working_style:
+    - Prefers small, reviewable changes.
+  values:
+    - Privacy
+    - Reliability
+  growth_areas:
+    - Large-scale distributed systems

@@ -42,6 +42,15 @@ All settings are optional and use the `JOBAGENT_` prefix:
 
 Run `jobagent doctor` to check the local environment without changing it.
 
+Create the private profile files from committed placeholder templates, then validate them:
+
+```powershell
+uv run jobagent setup
+uv run jobagent profile validate
+```
+
+`setup` never overwrites an existing profile file. The production YAML files are ignored by Git.
+
 ## Privacy and safety
 
 Production profile files, databases, generated applications, and browser state are ignored
