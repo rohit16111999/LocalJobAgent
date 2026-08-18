@@ -11,10 +11,12 @@ requires-python = ">=3.12,<3.15"
 license = { text = "Proprietary" }
 authors = [{ name = "LocalJobAgent contributors" }]
 dependencies = [
+  "beautifulsoup4>=4.13,<5",
   "httpx>=0.28,<1",
   "pydantic>=2.11,<3",
   "pydantic-settings>=2.10,<3",
   "pyyaml>=6.0.2,<7",
+  "reportlab>=4.4,<5",
   "sqlalchemy>=2.0.43,<3",
   "typer>=0.16,<1",
 ]
@@ -27,6 +29,7 @@ dev = [
   "pytest-cov>=6.2,<7",
   "ruff>=0.12,<1",
   "types-pyyaml>=6.0.12,<7",
+  "types-reportlab>=4.4,<5",
 ]
 
 [project.scripts]

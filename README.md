@@ -51,6 +51,40 @@ uv run jobagent profile validate
 
 `setup` never overwrites an existing profile file. The production YAML files are ignored by Git.
 
+## Core workflow
+
+1. Edit and validate the local files created under `profile/`.
+2. Ingest a public ATS board using its URL identifier:
+
+```powershell
+uv run jobagent search greenhouse <board-token>
+uv run jobagent search lever <company-token>
+uv run jobagent search ashby <board-token>
+```
+
+3. Inspect, rank, and prepare a stored job:
+
+```powershell
+uv run jobagent inspect <job-id>
+uv run jobagent rank <job-id>
+uv run jobagent prepare <job-id>
+```
+
+Ranking uses the configured local Ollama model. `--no-llm` provides an explicit deterministic fallback
+for offline testing. `prepare` creates an ignored application directory containing the normalized job,
+fit result, ATS-readable PDF/Markdown resume, reusable answers, provenance, and review gate.
+
+4. Install the optional browser capability when ready:
+
+```powershell
+uv sync --extra dev --extra browser
+uv run playwright install chromium
+uv run jobagent apply <job-id> --package <application-directory>
+```
+
+The browser is visible, fills only ordinary known fields, and never clicks Submit. Review and submit
+manually. Track lifecycle changes with `jobagent track <job-id> <status>`; run `jobagent track` to list.
+
 ## Privacy and safety
 
 Production profile files, databases, generated applications, and browser state are ignored

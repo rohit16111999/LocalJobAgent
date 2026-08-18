@@ -2,7 +2,7 @@
 
 ## Current phase
 
-Phase 1 — Candidate brain (complete)
+Core LocalJobAgent v1 — implemented
 
 ## Completed checkpoints
 
@@ -18,14 +18,20 @@ Phase 1 — Candidate brain (complete)
   provenance references without echoing candidate values.
 - Added stable ID-based provenance indexing and unsupported-source detection for generated claims.
 - Added non-overwriting `jobagent setup` and privacy-preserving `jobagent profile validate` commands.
+- Added Greenhouse, Lever, and Ashby public ingestion with normalized jobs and graceful HTTP failures.
+- Added SQLite persistence, source/URL deduplication, score history, applications, and state events.
+- Added deterministic eligibility gates plus schema-validated local Ollama semantic scoring.
+- Added `search`, `rank`, `inspect`, `prepare`, `apply`, and `track` core commands.
+- Added truthful ATS-readable PDF/Markdown application packages with claim provenance and review gates.
+- Added visible Playwright-assisted field filling with no submit capability.
 
 ## Verification performed
 
 - `uv lock --check`: passed; 38 packages resolved.
-- `uv run ruff format --check .`: passed; 28 Python files already formatted.
+- `uv run ruff format --check .`: passed.
 - `uv run ruff check .`: passed; all checks passed.
-- `uv run mypy src`: passed; no issues in 15 source files.
-- `uv run pytest`: passed; 9 tests passed in 0.45 seconds.
+- `uv run mypy src`: passed; no issues in 25 source files.
+- `uv run pytest`: passed; 13 tests, including the offline end-to-end core flow.
 - `uv run jobagent --version`: passed; reported `jobagent 0.1.0`.
 - `uv run jobagent --help`: passed; listed `doctor`, `setup`, and `profile`.
 - `uv run jobagent profile validate --path profile/templates`: passed with zero placeholder records.
@@ -41,9 +47,10 @@ Phase 1 — Candidate brain (complete)
 
 ## Blockers
 
-None. The missing optional runtime capabilities do not block Phase 2.
+Ollama and Playwright browser binaries are not installed on this machine. Code and mocked/offline paths
+are verified; live semantic ranking and browser autofill require the README setup commands.
 
 ## Exact next step
 
-Begin Phase 2 with the normalized job schema, SQLite engine and repositories, deduplication rules, and
-fixture-driven ATS source adapters.
+Install Ollama with `qwen3:14b`, then install Playwright Chromium and run one user-reviewed live smoke test.
+Defer dashboards, analytics, generic scraping, email, outreach, and interview features.
