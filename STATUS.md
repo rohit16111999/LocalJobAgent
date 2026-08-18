@@ -2,7 +2,7 @@
 
 ## Current phase
 
-Core LocalJobAgent v1 — implemented
+Core LocalJobAgent v1 — live verified
 
 ## Completed checkpoints
 
@@ -24,33 +24,33 @@ Core LocalJobAgent v1 — implemented
 - Added `search`, `rank`, `inspect`, `prepare`, `apply`, and `track` core commands.
 - Added truthful ATS-readable PDF/Markdown application packages with claim provenance and review gates.
 - Added visible Playwright-assisted field filling with no submit capability.
+- Live-verified the complete fictional-data workflow with `qwen3:14b` structured output.
+- Live-verified Chromium against a local test form; zero submissions reached the server.
 
 ## Verification performed
 
-- `uv lock --check`: passed; 38 packages resolved.
+- `uv lock --check`: passed; 45 packages resolved.
 - `uv run ruff format --check .`: passed.
 - `uv run ruff check .`: passed; all checks passed.
 - `uv run mypy src`: passed; no issues in 25 source files.
-- `uv run pytest`: passed; 13 tests, including the offline end-to-end core flow.
+- `uv run pytest`: passed; 13 default tests plus 2 opt-in live tests.
+- Live Ollama/Playwright suite: 2 passed in 73.48 seconds.
 - `uv run jobagent --version`: passed; reported `jobagent 0.1.0`.
 - `uv run jobagent --help`: passed; listed `doctor`, `setup`, and `profile`.
 - `uv run jobagent profile validate --path profile/templates`: passed with zero placeholder records.
 - `uv run jobagent profile validate --path tests/fixtures/profile`: passed with the fictional fixture.
 - Default `uv run jobagent profile validate`: expected exit 1 because no production profile has been created.
-- `uv run jobagent doctor`: passed with 0 FAIL and 7 WARN results.
+- `uv run jobagent doctor`: passed with 0 FAIL and 2 WARN results.
 
 ## Known issues
 
-- Ollama is not discoverable on `PATH`; its service and `qwen3:14b` model are therefore unverified.
-- Playwright and a Playwright browser are absent; they are optional until Phase 6.
-- LaTeX and `pdftotext` are absent; later document features must use their documented degraded modes.
+- LaTeX and `pdftotext` are absent; PDF generation works through ReportLab, while optional LaTeX and
+  external ATS text extraction remain unavailable.
 
 ## Blockers
 
-Ollama and Playwright browser binaries are not installed on this machine. Code and mocked/offline paths
-are verified; live semantic ranking and browser autofill require the README setup commands.
+None for the core v1 workflow.
 
 ## Exact next step
 
-Install Ollama with `qwen3:14b`, then install Playwright Chromium and run one user-reviewed live smoke test.
-Defer dashboards, analytics, generic scraping, email, outreach, and interview features.
+Use the fictional-data-verified core workflow. Deferred optional features remain out of scope.

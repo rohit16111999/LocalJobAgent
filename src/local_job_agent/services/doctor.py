@@ -90,7 +90,7 @@ def _check_ollama(settings: Settings, http_get: HttpGet) -> list[CheckResult]:
     cli_result = CheckResult(
         "Ollama CLI",
         CheckStatus.PASS if executable else CheckStatus.WARN,
-        executable or "not found on PATH; install Ollama before using LLM features",
+        executable or "not found on PATH; checking the runtime API",
     )
     tags_url = f"{str(settings.ollama_url).rstrip('/')}/api/tags"
     try:
@@ -123,6 +123,12 @@ def _check_ollama(settings: Settings, http_get: HttpGet) -> list[CheckResult]:
         if model_status is CheckStatus.PASS
         else f"configured model {settings.ollama_model!r} is not installed"
     )
+    if executable is None:
+        cli_result = CheckResult(
+            "Ollama runtime",
+            CheckStatus.PASS,
+            "service API is available; CLI PATH entry is not required",
+        )
     return [
         cli_result,
         CheckResult("Ollama service", CheckStatus.PASS, f"responding at {settings.ollama_url}"),

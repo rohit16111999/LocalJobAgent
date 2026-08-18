@@ -16,7 +16,7 @@ def assist_application(job: NormalizedJob, profile: CandidateProfile, package: P
     """Fill ordinary fields and stop with the page open; never locate or click submit."""
 
     try:
-        from playwright.sync_api import sync_playwright  # type: ignore[import-not-found]
+        from playwright.sync_api import sync_playwright
     except ImportError as error:
         raise BrowserUnavailable("install with: uv sync --extra browser") from error
 
