@@ -1,0 +1,37 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+.env
+
+# Private runtime data (keep placeholder files only)
+profile/*.yaml
+!profile/templates/
+data/*
+!data/.gitkeep
+applications/*
+!applications/.gitkeep
+resumes/generated/*
+!resumes/generated/.gitkeep
+*.sqlite
+*.sqlite3
+*.db
+playwright/.auth/
+browser-data/
+
+# Generated documents can contain personal information
+*.aux
+*.log
+*.out
+
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
