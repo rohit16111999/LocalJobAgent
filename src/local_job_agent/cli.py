@@ -21,7 +21,7 @@ from local_job_agent.llm.client import OllamaClient, OllamaError
 from local_job_agent.models.candidate import CandidateProfile
 from local_job_agent.models.job import ApplicationStatus, JobSource, NormalizedJob
 from local_job_agent.models.sponsorship import SponsorshipDecision
-from local_job_agent.models.workflow import AutopilotResult, JobEvaluation
+from local_job_agent.models.workflow import AutopilotResult, ExperienceDecision, JobEvaluation
 from local_job_agent.services.application import build_resume_content, prepare_application
 from local_job_agent.services.autopilot import run_autopilot
 from local_job_agent.services.companies import CompanyRegistry, discover_companies
@@ -130,8 +130,15 @@ def _pilot_one(
     for candidate in result.ranked_candidates:
         if candidate.fit_score < 60 or attempted >= 3:
             break
-        attempted += 1
         job = _required_job(repository, candidate.job_id)
+        eligibility = role_eligibility(
+            job,
+            profile,
+            job_age_cutoff_days=settings.job_age_cutoff_days,
+        )
+        if eligibility.experience_decision is not ExperienceDecision.MEETS:
+            continue
+        attempted += 1
         sponsorship = _gate_job(settings, job, profile)
         score = repository.latest_score(candidate.job_id)
         if score is None:
@@ -149,11 +156,6 @@ def _pilot_one(
         except Exception:
             repository.transition(candidate.job_id, ApplicationStatus.BLOCKED, str(package))
             continue
-        eligibility = role_eligibility(
-            job,
-            profile,
-            job_age_cutoff_days=settings.job_age_cutoff_days,
-        )
         if browser.disposition is BrowserDisposition.BLOCKED:
             repository.transition(candidate.job_id, ApplicationStatus.BLOCKED, str(package))
             continue
