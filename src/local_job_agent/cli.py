@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated
 
+import httpx
 import typer
 
 from local_job_agent import __version__
@@ -13,11 +14,17 @@ from local_job_agent.config import Settings
 from local_job_agent.database.repository import Repository
 from local_job_agent.database.session import create_database
 from local_job_agent.llm.client import OllamaClient, OllamaError
+from local_job_agent.models.candidate import CandidateProfile
 from local_job_agent.models.job import ApplicationStatus, JobSource, NormalizedJob
+from local_job_agent.models.sponsorship import SponsorshipDecision
 from local_job_agent.services.application import prepare_application
+from local_job_agent.services.autopilot import run_autopilot
+from local_job_agent.services.companies import CompanyRegistry, discover_companies
 from local_job_agent.services.doctor import CheckStatus, run_doctor
+from local_job_agent.services.eligibility import role_eligibility
 from local_job_agent.services.profile import ProfileLoadError, initialize_profile, load_profile
 from local_job_agent.services.ranking import fallback_semantic, ollama_semantic, rank_job
+from local_job_agent.services.sponsorship import SponsorshipIndex, default_fiscal_years
 from local_job_agent.sources.adapters import JobSourceClient, SourceError
 
 app = typer.Typer(
@@ -26,7 +33,11 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 profile_app = typer.Typer(help="Validate and inspect the local candidate profile.")
+sponsorship_app = typer.Typer(help="Import and inspect official employer sponsorship evidence.")
+companies_app = typer.Typer(help="Manage the local target-company ATS registry.")
 app.add_typer(profile_app, name="profile")
+app.add_typer(sponsorship_app, name="sponsorship")
+app.add_typer(companies_app, name="companies")
 
 
 def _repository(settings: Settings) -> Repository:
@@ -39,6 +50,34 @@ def _required_job(repository: Repository, job_id: int) -> NormalizedJob:
         typer.echo(f"FAIL  Unknown job id: {job_id}", err=True)
         raise typer.Exit(code=1)
     return job
+
+
+def _sponsorship_index(settings: Settings) -> SponsorshipIndex:
+    return SponsorshipIndex(settings.sponsorship_database_path, settings.sponsorship_cache_dir)
+
+
+def _gate_job(
+    settings: Settings,
+    job: NormalizedJob,
+    profile: CandidateProfile,
+) -> SponsorshipDecision:
+    index = _sponsorship_index(settings)
+    if not index.has_data():
+        typer.echo("FAIL  Sponsorship cache is empty; run: jobagent sponsorship update", err=True)
+        raise typer.Exit(code=1)
+    sponsorship = index.decide(job, strong_positions=settings.strong_sponsorship_positions)
+    if not sponsorship.passes_gate:
+        typer.echo(sponsorship.model_dump_json(indent=2))
+        raise typer.Exit(code=2)
+    eligibility = role_eligibility(
+        job,
+        profile,
+        job_age_cutoff_days=settings.job_age_cutoff_days,
+    )
+    if not eligibility.eligible:
+        typer.echo(eligibility.model_dump_json(indent=2))
+        raise typer.Exit(code=2)
+    return sponsorship
 
 
 def version_callback(value: bool) -> None:
@@ -126,6 +165,92 @@ def validate_profile(
     )
 
 
+@sponsorship_app.command("update")
+def update_sponsorship(
+    years: Annotated[
+        str | None,
+        typer.Option(help="Comma-separated fiscal years; defaults to the latest four."),
+    ] = None,
+    force: Annotated[bool, typer.Option(help="Redownload cached official files.")] = False,
+) -> None:
+    """Download and index official DOL OFLC LCA disclosure data locally."""
+
+    settings = Settings()
+    selected_years = (
+        {int(value.strip()) for value in years.split(",") if value.strip()}
+        if years
+        else default_fiscal_years()
+    )
+    try:
+        imported = _sponsorship_index(settings).update_official(
+            selected_years,
+            timeout=max(120, settings.http_timeout_seconds),
+            force_download=force,
+        )
+    except (httpx.HTTPError, OSError, ValueError) as error:
+        typer.echo(f"FAIL  Sponsorship update  {error}", err=True)
+        raise typer.Exit(code=1) from error
+    typer.echo("PASS  Sponsorship update")
+    for fiscal_year, employers in sorted(imported.items(), reverse=True):
+        typer.echo(f"FY{fiscal_year}: {employers} normalized employers")
+
+
+@sponsorship_app.command("check")
+def check_sponsorship(employer: str) -> None:
+    """Show cached official sponsorship evidence for one employer."""
+
+    settings = Settings()
+    index = _sponsorship_index(settings)
+    evidence = index.evidence(employer)
+    if not evidence:
+        typer.echo("UNKNOWN  No exact normalized employer match in the local cache")
+        raise typer.Exit(code=2)
+    for item in evidence:
+        typer.echo(
+            f"FY{item.fiscal_year}\t{item.certified_filings} certified filings\t"
+            f"{item.certified_positions} certified positions\t{item.source_employer_name}"
+        )
+
+
+@companies_app.command("add")
+def add_company(
+    name: str,
+    source: Annotated[JobSource, typer.Argument(help="greenhouse, lever, or ashby")],
+    account: Annotated[str, typer.Argument(help="ATS board/account token")],
+    careers_url: Annotated[str | None, typer.Option(help="Optional public careers URL.")] = None,
+    disabled: Annotated[bool, typer.Option(help="Add the board disabled.")] = False,
+) -> None:
+    """Add or update a local ATS company target."""
+
+    try:
+        target = CompanyRegistry(Settings().company_registry_path).add(
+            name,
+            source,
+            account,
+            careers_url=careers_url,
+            enabled=not disabled,
+        )
+    except ValueError as error:
+        typer.echo(f"FAIL  Companies  {error}", err=True)
+        raise typer.Exit(code=1) from error
+    typer.echo(f"PASS  Companies  {target.name}: {target.source.value}/{target.account}")
+
+
+@companies_app.command("list")
+def list_companies() -> None:
+    """List configured local ATS targets."""
+
+    settings = Settings()
+    index = _sponsorship_index(settings)
+    for target in CompanyRegistry(settings.company_registry_path).load():
+        evidence = index.evidence(target.name)
+        latest = evidence[0].fiscal_year if evidence else "none"
+        typer.echo(
+            f"{target.name}\t{target.source.value}\t{target.account}\t"
+            f"{'enabled' if target.enabled else 'disabled'}\tlatest FY: {latest}"
+        )
+
+
 @app.command("search")
 def search_jobs(
     source: Annotated[JobSource, typer.Argument(help="greenhouse, lever, or ashby")],
@@ -147,6 +272,24 @@ def search_jobs(
     typer.echo(f"PASS  Search  stored {len(ids)} job(s); ids: {', '.join(map(str, ids))}")
 
 
+@app.command("discover")
+def discover() -> None:
+    """Fetch all enabled local ATS boards and deduplicate stored jobs."""
+
+    settings = Settings()
+    result = discover_companies(
+        CompanyRegistry(settings.company_registry_path),
+        _repository(settings),
+        JobSourceClient(settings.http_timeout_seconds),
+    )
+    typer.echo(
+        f"PASS  Discover  boards {result.boards_checked}, jobs {result.jobs_seen}, "
+        f"unique stored {len(result.stored_job_ids)}, failures {len(result.failures)}"
+    )
+    for failure in result.failures:
+        typer.echo(f"WARN  {failure}", err=True)
+
+
 @app.command("rank")
 def rank(
     job_id: int,
@@ -161,6 +304,7 @@ def rank(
     job = _required_job(repository, job_id)
     try:
         profile = load_profile(settings.profile_dir)
+        sponsorship = _gate_job(settings, job, profile)
         if no_llm:
             semantic = fallback_semantic(job, profile)
             model = "deterministic-fallback"
@@ -171,7 +315,7 @@ def rank(
     except (ProfileLoadError, OllamaError) as error:
         typer.echo(f"FAIL  Rank  {error}", err=True)
         raise typer.Exit(code=1) from error
-    result = rank_job(job, profile, semantic, model)
+    result = rank_job(job, profile, semantic, model, sponsorship=sponsorship)
     repository.save_score(result)
     typer.echo(result.model_dump_json(indent=2))
 
@@ -197,6 +341,7 @@ def prepare(job_id: int) -> None:
     job = _required_job(repository, job_id)
     try:
         profile = load_profile(settings.profile_dir)
+        _gate_job(settings, job, profile)
     except ProfileLoadError as error:
         typer.echo(f"FAIL  Prepare  {error}", err=True)
         raise typer.Exit(code=1) from error
@@ -218,10 +363,96 @@ def apply(
     job = _required_job(repository, job_id)
     try:
         profile = load_profile(settings.profile_dir)
+        _gate_job(settings, job, profile)
         assist_application(job, profile, package)
     except (ProfileLoadError, BrowserUnavailable) as error:
         typer.echo(f"FAIL  Apply  {error}", err=True)
         raise typer.Exit(code=1) from error
+
+
+@app.command("autopilot")
+def autopilot(
+    dry_run: Annotated[
+        bool, typer.Option(help="Discover and evaluate without packages or browser writes.")
+    ] = False,
+    limit: Annotated[int | None, typer.Option(min=1, help="Maximum jobs reaching ranking.")] = None,
+    no_llm: Annotated[
+        bool, typer.Option(help="Use deterministic fallback instead of Ollama.")
+    ] = False,
+    no_submit: Annotated[
+        bool,
+        typer.Option(help="Retained for explicit safety; submission is always disabled."),
+    ] = True,
+) -> None:
+    """Run conservative discovery, gating, ranking, preparation, and review routing."""
+
+    del no_submit
+    settings = Settings()
+    index = _sponsorship_index(settings)
+    if index.is_stale(settings.sponsorship_cache_max_age_days):
+        typer.echo("WARN  Sponsorship cache is missing or stale", err=True)
+    try:
+        result = run_autopilot(
+            settings,
+            _repository(settings),
+            dry_run=dry_run,
+            limit=limit,
+            no_llm=no_llm,
+        )
+    except (ProfileLoadError, OllamaError, SourceError, ValueError) as error:
+        typer.echo(f"FAIL  Autopilot  {error}", err=True)
+        raise typer.Exit(code=1) from error
+    summary = result.summary
+    typer.echo("LocalJobAgent run complete")
+    labels = (
+        ("Discovered", summary.discovered),
+        ("Visa rejected", summary.visa_rejected),
+        ("Eligibility rejected", summary.eligibility_rejected),
+        ("Low relevance", summary.low_relevance),
+        ("Duplicates/applied", summary.duplicates_applied),
+        ("Qualified", summary.qualified),
+        ("Prepared", summary.prepared),
+        ("Submitted", summary.submitted),
+        ("Needs review", summary.needs_review),
+        ("Blocked", summary.blocked),
+        ("Failed", summary.failed),
+    )
+    for label, value in labels:
+        typer.echo(f"{label + ':':<22}{value}")
+    review_evaluations = [
+        evaluation
+        for evaluation in result.evaluations
+        if evaluation.outcome
+        in {
+            ApplicationStatus.READY_FOR_REVIEW.value,
+            ApplicationStatus.BLOCKED.value,
+            ApplicationStatus.FAILED.value,
+        }
+    ]
+    for evaluation in review_evaluations[:20]:
+        typer.echo(
+            f"REVIEW  job {evaluation.job_id}  {evaluation.sponsorship.status.value}  "
+            f"{evaluation.reason}"
+        )
+    if len(review_evaluations) > 20:
+        typer.echo(f"REVIEW  {len(review_evaluations) - 20} more; run: jobagent review")
+    for failure in result.discovery_failures:
+        typer.echo(f"WARN  {failure}", err=True)
+
+
+@app.command("review")
+def review(job_id: Annotated[int | None, typer.Argument()] = None) -> None:
+    """Show only applications needing attention."""
+
+    items = _repository(Settings()).review_items()
+    if job_id is not None:
+        items = [item for item in items if item.job_id == job_id]
+    for item in items:
+        typer.echo(
+            f"{item.application_id}\t{item.company}\t{item.role}\t"
+            f"{item.sponsorship_status}\t{item.fit_score if item.fit_score is not None else '-'}\t"
+            f"{item.reason}\t{item.package_path or '-'}\t{item.application_url}"
+        )
 
 
 @app.command("track")

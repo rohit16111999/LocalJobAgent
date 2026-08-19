@@ -13,6 +13,7 @@ from local_job_agent.database.models import (
     ApplicationRow,
     CompanyRow,
     EventRow,
+    JobEvaluationRow,
     JobRow,
     JobScoreRow,
 )
@@ -23,6 +24,7 @@ from local_job_agent.models.job import (
     NormalizedJob,
     WorkplaceType,
 )
+from local_job_agent.models.workflow import JobEvaluation, ReviewItem
 
 
 class Repository:
@@ -138,6 +140,44 @@ class Repository:
             )
             return None if row is None else FitResult.model_validate_json(row.result_json)
 
+    def save_evaluation(self, evaluation: JobEvaluation) -> None:
+        with Session(self.engine) as session:
+            row = session.scalar(
+                select(JobEvaluationRow).where(JobEvaluationRow.job_id == evaluation.job_id)
+            )
+            if row is None:
+                row = JobEvaluationRow(
+                    job_id=evaluation.job_id,
+                    evaluation_json=evaluation.model_dump_json(),
+                )
+                session.add(row)
+            else:
+                row.evaluation_json = evaluation.model_dump_json()
+                row.updated_at = datetime.utcnow()
+            session.commit()
+
+    def latest_evaluation(self, job_id: int) -> JobEvaluation | None:
+        with Session(self.engine) as session:
+            row = session.scalar(select(JobEvaluationRow).where(JobEvaluationRow.job_id == job_id))
+            return None if row is None else JobEvaluation.model_validate_json(row.evaluation_json)
+
+    def application_for_job(self, job_id: int) -> tuple[int, str, str | None] | None:
+        with Session(self.engine) as session:
+            row = session.scalar(select(ApplicationRow).where(ApplicationRow.job_id == job_id))
+            return None if row is None else (row.id, row.status, row.package_path)
+
+    def has_terminal_application(self, job_id: int) -> bool:
+        application = self.application_for_job(job_id)
+        return application is not None and application[1] in {
+            ApplicationStatus.APPLIED.value,
+            ApplicationStatus.SUBMITTED.value,
+            ApplicationStatus.OA.value,
+            ApplicationStatus.RECRUITER_SCREEN.value,
+            ApplicationStatus.TECHNICAL_INTERVIEW.value,
+            ApplicationStatus.FINAL_INTERVIEW.value,
+            ApplicationStatus.OFFER.value,
+        }
+
     def transition(
         self,
         job_id: int,
@@ -155,7 +195,7 @@ class Repository:
                 row.status = status.value
             if package_path is not None:
                 row.package_path = package_path
-            if status is ApplicationStatus.APPLIED:
+            if status in {ApplicationStatus.APPLIED, ApplicationStatus.SUBMITTED}:
                 row.applied_at = datetime.utcnow()
             row.updated_at = datetime.utcnow()
             session.add(
@@ -172,3 +212,41 @@ class Repository:
                 .order_by(ApplicationRow.updated_at.desc())
             ).all()
             return [(row[0], row[1], row[2], row[3]) for row in rows]
+
+    def review_items(self) -> list[ReviewItem]:
+        statuses = {
+            ApplicationStatus.READY_FOR_REVIEW.value,
+            ApplicationStatus.BLOCKED.value,
+            ApplicationStatus.FAILED.value,
+        }
+        with Session(self.engine) as session:
+            rows = session.execute(
+                select(
+                    ApplicationRow,
+                    JobRow,
+                    CompanyRow.name,
+                    JobEvaluationRow.evaluation_json,
+                )
+                .join(JobRow, JobRow.id == ApplicationRow.job_id)
+                .join(CompanyRow, CompanyRow.id == JobRow.company_id)
+                .join(JobEvaluationRow, JobEvaluationRow.job_id == JobRow.id)
+                .where(ApplicationRow.status.in_(statuses))
+                .order_by(ApplicationRow.updated_at.desc())
+            ).all()
+        items: list[ReviewItem] = []
+        for application, job, company, evaluation_json in rows:
+            evaluation = JobEvaluation.model_validate_json(evaluation_json)
+            items.append(
+                ReviewItem(
+                    application_id=application.id,
+                    job_id=job.id,
+                    company=company,
+                    role=job.title,
+                    sponsorship_status=evaluation.sponsorship.status.value,
+                    fit_score=evaluation.fit_score,
+                    reason=evaluation.reason,
+                    package_path=application.package_path,
+                    application_url=job.canonical_url,
+                )
+            )
+        return items

@@ -1,0 +1,56 @@
+"""Deterministic workflow decisions and compact run summaries."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+from local_job_agent.models.sponsorship import SponsorshipDecision
+
+
+class EligibilityDecision(BaseModel):
+    eligible: bool
+    role_relevance: int = Field(ge=0, le=100)
+    reason_codes: list[str] = Field(default_factory=list)
+    reasons: list[str] = Field(default_factory=list)
+
+
+class JobEvaluation(BaseModel):
+    job_id: int
+    sponsorship: SponsorshipDecision
+    eligibility: EligibilityDecision | None = None
+    fit_score: int | None = Field(default=None, ge=0, le=100)
+    outcome: str
+    reason: str
+    package_path: str | None = None
+
+
+class RunSummary(BaseModel):
+    discovered: int = 0
+    visa_rejected: int = 0
+    eligibility_rejected: int = 0
+    low_relevance: int = 0
+    duplicates_applied: int = 0
+    qualified: int = 0
+    prepared: int = 0
+    submitted: int = 0
+    needs_review: int = 0
+    blocked: int = 0
+    failed: int = 0
+
+
+class AutopilotResult(BaseModel):
+    summary: RunSummary
+    evaluations: list[JobEvaluation] = Field(default_factory=list)
+    discovery_failures: list[str] = Field(default_factory=list)
+
+
+class ReviewItem(BaseModel):
+    application_id: int
+    job_id: int
+    company: str
+    role: str
+    sponsorship_status: str
+    fit_score: int | None = None
+    reason: str
+    package_path: str | None = None
+    application_url: str

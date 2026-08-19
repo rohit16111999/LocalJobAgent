@@ -27,6 +27,11 @@ class ApplicationStatus(StrEnum):
     SHORTLISTED = "SHORTLISTED"
     PREPARING = "PREPARING"
     READY = "READY"
+    READY_FOR_REVIEW = "READY_FOR_REVIEW"
+    SKIPPED = "SKIPPED"
+    BLOCKED = "BLOCKED"
+    FAILED = "FAILED"
+    SUBMITTED = "SUBMITTED"
     APPLIED = "APPLIED"
     OA = "OA"
     RECRUITER_SCREEN = "RECRUITER_SCREEN"
@@ -82,3 +87,5 @@ class FitResult(BaseModel):
     recommendation: str
     rationale: str
     model: str
+    sponsorship_status: str | None = None
+    sponsorship_reason: str | None = None

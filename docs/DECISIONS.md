@@ -51,3 +51,20 @@ provenance paths from IDs rather than YAML list positions.
 
 **Why:** Users routinely reorder experience and bullets while tailoring. Position-based identifiers would
 silently point at different facts; explicit IDs survive reordering and make dangling references detectable.
+
+## ADR-008: Official sponsorship evidence is a pre-LLM hard gate
+
+**Decision:** Stream current DOL OFLC LCA disclosure workbooks into a gitignored local SQLite index.
+Explicit current-posting language overrides conservative normalized-employer history; weak or unknown
+history does not reach ranking or preparation.
+
+**Why:** Visa incompatibility is factual, costly to discover late, and unsuitable for semantic inference.
+Historical LCA activity is useful evidence but is neither a petition approval nor a future guarantee.
+
+## ADR-009: Submission remains human controlled
+
+**Decision:** Playwright may fill recognized factual fields and upload verified documents, but the browser
+layer contains no submit action. CAPTCHA, sponsorship conflict, and unsupported form states stop safely.
+
+**Why:** A real ATS submission path cannot be validated without sending unwanted applications. A hard stop
+preserves user control and meets the repository's safety invariant.

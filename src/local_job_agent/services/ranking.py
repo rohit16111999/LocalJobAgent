@@ -7,6 +7,7 @@ import re
 from local_job_agent.llm.client import OllamaClient
 from local_job_agent.models.candidate import CandidateProfile
 from local_job_agent.models.job import FitResult, NormalizedJob, SemanticScore, WorkplaceType
+from local_job_agent.models.sponsorship import SponsorshipDecision, SponsorshipStatus
 
 
 def _tokens(values: list[str]) -> set[str]:
@@ -88,10 +89,21 @@ def rank_job(
     profile: CandidateProfile,
     semantic: SemanticScore,
     model: str,
+    sponsorship: SponsorshipDecision | None = None,
 ) -> FitResult:
     if job.id is None:
         raise ValueError("job must be persisted before ranking")
     location, authorization, blockers = deterministic_scores(job, profile)
+    if sponsorship is not None:
+        authorization = {
+            SponsorshipStatus.EXPLICIT_YES: 100,
+            SponsorshipStatus.STRONG_HISTORY: 90,
+            SponsorshipStatus.WEAK_HISTORY: 45,
+            SponsorshipStatus.UNKNOWN: 30,
+            SponsorshipStatus.EXPLICIT_NO: 0,
+        }[sponsorship.status]
+        if sponsorship.status is SponsorshipStatus.EXPLICIT_NO:
+            blockers.append("Posting explicitly disallows required sponsorship")
     overall = round(
         semantic.technical_skills * 0.35
         + semantic.experience * 0.25
@@ -125,4 +137,6 @@ def rank_job(
         recommendation=recommendation,
         rationale=semantic.rationale,
         model=model,
+        sponsorship_status=sponsorship.status.value if sponsorship else None,
+        sponsorship_reason=sponsorship.reason if sponsorship else None,
     )

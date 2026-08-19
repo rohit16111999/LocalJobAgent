@@ -46,20 +46,29 @@ Public LocalJobAgent v1 — live verified
   private profiles, generated applications/resumes, databases, browser state, or secrets are public.
 - Added the verified public LocalJobAgent URL to the ignored private profile and validated the real
   one-page master resume's text layer, provenance, Education section, and intended URI annotations.
+- Added streamed FY2026-FY2023 official DOL OFLC LCA imports, conservative normalized-employer
+  sponsorship decisions, current-posting overrides, cache inspection, and pre-LLM hard gating.
+- Added the local ATS company registry, batch discovery, deterministic role filters, grounded answer
+  classification, evidence-only cover-letter policy, autopilot summaries, review routing, and retry-safe
+  duplicate protection.
+- Live-verified current public Greenhouse, Lever, and Ashby discovery (686 jobs, zero board failures), a
+  private-profile Ollama dry run restricted to enabled strong-history employers, and a one-page real-job
+  package with 94 verified provenance claims.
+- Live-verified a real public application page safely stopping on CAPTCHA with no submission attempt.
 
 ## Verification performed
 
-- `uv lock --check`: passed; 45 packages resolved.
+- `uv lock --check`: passed; 49 packages resolved.
 - `uv run ruff format --check .`: passed.
 - `uv run ruff check .`: passed; all checks passed.
-- `uv run mypy src`: passed; no issues in 25 source files.
-- `uv run pytest`: passed; 21 default tests, with 2 opt-in live tests skipped.
-- Live Ollama/Playwright suite: 2 passed in 73.48 seconds.
+- `uv run mypy src`: passed; no issues in 34 source files.
+- `uv run pytest`: passed; 36 default tests, with 2 opt-in live tests skipped.
+- Live Ollama/Playwright suite: 2 passed in 100.21 seconds.
 - `uv run pytest tests/unit/test_resume.py -q`: 8 passed, covering one-page PDF validation via `pypdf`,
   section order, links, relocation, canonical employer limits, certifications, GPA, dates, quantities,
   identifier safety, estimates, project/skill selection, extracted layout content, and provenance.
 - `uv run jobagent --version`: passed; reported `jobagent 0.1.0`.
-- `uv run jobagent --help`: passed; listed `doctor`, `setup`, and `profile`.
+- `uv run jobagent --help`: passed; includes sponsorship, companies, discover, autopilot, and review.
 - `uv run jobagent profile validate --path profile/templates`: passed with zero placeholder records.
 - `uv run jobagent profile validate --path tests/fixtures/profile`: passed with the fictional fixture.
 - Default `uv run jobagent profile validate`: expected exit 1 because no production profile has been created.
@@ -69,6 +78,8 @@ Public LocalJobAgent v1 — live verified
 
 - LaTeX and `pdftotext` are absent; PDF generation works through ReportLab, while optional LaTeX and
   external ATS text extraction remain unavailable. One-page validation uses the PDF page tree via `pypdf`.
+- Historical LCA activity is not an individual petition approval or a promise of future sponsorship.
+- Browser filling remains human-in-the-loop and never submits; CAPTCHA and unsupported form states stop.
 
 ## Blockers
 

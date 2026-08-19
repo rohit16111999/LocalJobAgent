@@ -16,7 +16,10 @@ in control.
 
 - Public ATS ingestion for Greenhouse, Lever, and Ashby with conservative HTTP behavior.
 - Typed normalization and source/URL deduplication backed by SQLAlchemy and SQLite.
-- Deterministic eligibility gates before schema-validated local LLM ranking.
+- Official DOL OFLC LCA evidence cached locally with current-posting sponsorship overrides.
+- Deterministic sponsorship and role-eligibility gates before schema-validated local LLM ranking.
+- A persistent, user-editable company registry for batch Greenhouse, Lever, and Ashby discovery.
+- One-command conservative autopilot plus a compact review queue and duplicate protection.
 - Local application packages containing job snapshots, fit results, resume files, answers,
   provenance, and a human-review gate.
 - Evidence-backed resume tailoring: generated claims resolve to structured candidate source IDs.
@@ -30,13 +33,13 @@ in control.
 ```mermaid
 flowchart LR
     A[Public ATS job sources] --> B[Normalize and deduplicate]
-    B --> C[Deterministic eligibility]
-    C --> D[Local Ollama ranking]
-    D --> E[Inspect]
+    B --> C[Sponsorship hard gate]
+    C --> D[Deterministic role eligibility]
+    D --> E[Local Ollama ranking]
     E --> F[Truthful application preparation]
     F --> G[Provenance and fact verification]
     G --> H[Human-in-the-loop browser assistance]
-    H --> I[Application tracking]
+    H --> I[Review queue and tracking]
 ```
 
 The stages exchange typed data rather than conversational transcripts. Job postings, scraped HTML,
@@ -89,6 +92,34 @@ uv run jobagent profile validate
 `setup` never overwrites an existing file. Production profile files under `profile/` remain ignored.
 Configuration is optional; copy `.env.example` to `.env` only when overriding defaults.
 
+Build the local sponsorship index from the latest four official DOL fiscal-year disclosures, then
+configure public ATS boards. Raw workbooks, the derived index, and the registry stay gitignored:
+
+```powershell
+uv run jobagent sponsorship update
+uv run jobagent sponsorship check "Example Company Inc."
+uv run jobagent companies add "Example Company Inc." greenhouse <board-token>
+uv run jobagent companies list
+uv run jobagent discover
+```
+
+Historical LCA activity is evidence of employer labor-condition activity, not proof that an individual
+H-1B petition was approved or that future sponsorship is available. Current posting language always
+overrides history; weak or unknown evidence never reaches automatic preparation.
+
+## Daily workflow
+
+```powershell
+uv run jobagent autopilot
+uv run jobagent autopilot --dry-run --limit 10
+uv run jobagent review
+```
+
+Autopilot validates the profile, discovers enabled boards, deduplicates jobs, applies sponsorship and
+role gates, ranks only passing jobs through local Ollama, prepares high-confidence packages, and routes
+them to review. `--dry-run` performs no package or browser writes. Auto-submit remains unavailable:
+prepared applications require review and manual submission.
+
 ## Example CLI workflow
 
 Ingest one or more public ATS boards:
@@ -138,10 +169,11 @@ uv run pytest tests/integration/test_live_runtime.py -q
 
 ## Status and limitations
 
-Core v1 is implemented and locally verified with `qwen3:14b` and Playwright Chromium. Public ATS
-endpoints can change or deny automated access; failures are surfaced without bypass attempts. Resume
-and application output still requires human review. LocalJobAgent does not submit applications,
-operate around CAPTCHAs, provide a hosted dashboard, or synchronize candidate data to cloud services.
+Core v1 is implemented and locally verified with `qwen3:14b`, official FY2026–FY2023 DOL disclosure
+data, current public Greenhouse/Lever/Ashby endpoints, and Playwright Chromium. Public ATS endpoints can
+change or deny automated access; failures are surfaced without bypass attempts. Resume and application
+output still requires human review. LocalJobAgent does not submit applications, operate around CAPTCHAs,
+provide a hosted dashboard, or synchronize candidate data to cloud services.
 
 See [STATUS.md](STATUS.md) for the current verification record.
 
