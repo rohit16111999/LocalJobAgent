@@ -38,10 +38,23 @@ class RunSummary(BaseModel):
     failed: int = 0
 
 
+class RankedCandidate(BaseModel):
+    job_id: int
+    company: str
+    title: str
+    location: str | None = None
+    sponsorship_status: str
+    role_relevance: int = Field(ge=0, le=100)
+    fit_score: int = Field(ge=0, le=100)
+    recommendation: str
+
+
 class AutopilotResult(BaseModel):
     summary: RunSummary
     evaluations: list[JobEvaluation] = Field(default_factory=list)
     discovery_failures: list[str] = Field(default_factory=list)
+    rejection_reasons: dict[str, int] = Field(default_factory=dict)
+    ranked_candidates: list[RankedCandidate] = Field(default_factory=list)
 
 
 class ReviewItem(BaseModel):

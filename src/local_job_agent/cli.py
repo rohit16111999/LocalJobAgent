@@ -9,7 +9,11 @@ import httpx
 import typer
 
 from local_job_agent import __version__
-from local_job_agent.browser.safety import BrowserUnavailable, assist_application
+from local_job_agent.browser.safety import (
+    BrowserDisposition,
+    BrowserUnavailable,
+    assist_application,
+)
 from local_job_agent.config import Settings
 from local_job_agent.database.repository import Repository
 from local_job_agent.database.session import create_database
@@ -17,9 +21,14 @@ from local_job_agent.llm.client import OllamaClient, OllamaError
 from local_job_agent.models.candidate import CandidateProfile
 from local_job_agent.models.job import ApplicationStatus, JobSource, NormalizedJob
 from local_job_agent.models.sponsorship import SponsorshipDecision
-from local_job_agent.services.application import prepare_application
+from local_job_agent.models.workflow import AutopilotResult, JobEvaluation
+from local_job_agent.services.application import build_resume_content, prepare_application
 from local_job_agent.services.autopilot import run_autopilot
 from local_job_agent.services.companies import CompanyRegistry, discover_companies
+from local_job_agent.services.cover_letter import (
+    generate_cover_letter,
+    should_generate_cover_letter,
+)
 from local_job_agent.services.doctor import CheckStatus, run_doctor
 from local_job_agent.services.eligibility import role_eligibility
 from local_job_agent.services.profile import ProfileLoadError, initialize_profile, load_profile
@@ -78,6 +87,95 @@ def _gate_job(
         typer.echo(eligibility.model_dump_json(indent=2))
         raise typer.Exit(code=2)
     return sponsorship
+
+
+def _print_autopilot_result(result: AutopilotResult) -> None:
+    summary = result.summary
+    typer.echo("LocalJobAgent run complete")
+    labels = (
+        ("Discovered", summary.discovered),
+        ("Visa rejected", summary.visa_rejected),
+        ("Eligibility rejected", summary.eligibility_rejected),
+        ("Low relevance", summary.low_relevance),
+        ("Duplicates/applied", summary.duplicates_applied),
+        ("Qualified", summary.qualified),
+        ("Prepared", summary.prepared),
+        ("Submitted", summary.submitted),
+        ("Needs review", summary.needs_review),
+        ("Blocked", summary.blocked),
+        ("Failed", summary.failed),
+    )
+    for label, value in labels:
+        typer.echo(f"{label + ':':<22}{value}")
+    typer.echo("\nREJECTION REASONS")
+    for reason, count in result.rejection_reasons.items():
+        typer.echo(f"{reason}: {count}")
+    typer.echo("\nRANKED CANDIDATES")
+    for candidate in result.ranked_candidates[:10]:
+        typer.echo(
+            f"{candidate.job_id} | {candidate.company} | {candidate.title} | "
+            f"{candidate.location or '-'} | {candidate.sponsorship_status} | "
+            f"relevance {candidate.role_relevance} | {candidate.fit_score} | "
+            f"{candidate.recommendation}"
+        )
+
+
+def _pilot_one(
+    settings: Settings,
+    repository: Repository,
+    result: AutopilotResult,
+) -> None:
+    profile = load_profile(settings.profile_dir)
+    attempted = 0
+    for candidate in result.ranked_candidates:
+        if candidate.fit_score < 60 or attempted >= 3:
+            break
+        attempted += 1
+        job = _required_job(repository, candidate.job_id)
+        sponsorship = _gate_job(settings, job, profile)
+        score = repository.latest_score(candidate.job_id)
+        if score is None:
+            continue
+        label = "PILOT_BELOW_NORMAL_THRESHOLD" if candidate.fit_score < 70 else "PILOT"
+        typer.echo(
+            f"{label} | {candidate.company} | {candidate.title} | "
+            f"{candidate.sponsorship_status} | {candidate.fit_score} | {candidate.recommendation}"
+        )
+        package = prepare_application(Path("applications"), job, profile, score)
+        if should_generate_cover_letter(job, settings.cover_letter_behavior, score.overall):
+            generate_cover_letter(package, job, profile, build_resume_content(profile, job))
+        try:
+            browser = assist_application(job, profile, package, wait_for_review=False)
+        except Exception:
+            repository.transition(candidate.job_id, ApplicationStatus.BLOCKED, str(package))
+            continue
+        eligibility = role_eligibility(
+            job,
+            profile,
+            job_age_cutoff_days=settings.job_age_cutoff_days,
+        )
+        if browser.disposition is BrowserDisposition.BLOCKED:
+            repository.transition(candidate.job_id, ApplicationStatus.BLOCKED, str(package))
+            continue
+        evaluation = JobEvaluation(
+            job_id=candidate.job_id,
+            sponsorship=sponsorship,
+            eligibility=eligibility,
+            fit_score=candidate.fit_score,
+            outcome=ApplicationStatus.READY_FOR_REVIEW.value,
+            reason=f"{label}: prepared and safely browser-assisted; submission required manually",
+            package_path=str(package),
+        )
+        repository.save_evaluation(evaluation)
+        repository.transition(
+            candidate.job_id,
+            ApplicationStatus.READY_FOR_REVIEW,
+            str(package),
+        )
+        typer.echo(f"PILOT READY_FOR_REVIEW | job {candidate.job_id} | {package}")
+        return
+    typer.echo("PILOT BLOCKED | no candidate reached READY_FOR_REVIEW", err=True)
+    raise typer.Exit(code=2)
 
 
 def version_callback(value: bool) -> None:
@@ -383,42 +481,35 @@ def autopilot(
         bool,
         typer.Option(help="Retained for explicit safety; submission is always disabled."),
     ] = True,
+    pilot_one: Annotated[
+        bool,
+        typer.Option(help="Prepare and browser-assist one real job; never submit."),
+    ] = False,
 ) -> None:
     """Run conservative discovery, gating, ranking, preparation, and review routing."""
 
     del no_submit
     settings = Settings()
+    repository = _repository(settings)
     index = _sponsorship_index(settings)
     if index.is_stale(settings.sponsorship_cache_max_age_days):
         typer.echo("WARN  Sponsorship cache is missing or stale", err=True)
     try:
         result = run_autopilot(
             settings,
-            _repository(settings),
-            dry_run=dry_run,
+            repository,
+            dry_run=True if pilot_one else dry_run,
             limit=limit,
             no_llm=no_llm,
+            retry_blocked=pilot_one,
         )
     except (ProfileLoadError, OllamaError, SourceError, ValueError) as error:
         typer.echo(f"FAIL  Autopilot  {error}", err=True)
         raise typer.Exit(code=1) from error
-    summary = result.summary
-    typer.echo("LocalJobAgent run complete")
-    labels = (
-        ("Discovered", summary.discovered),
-        ("Visa rejected", summary.visa_rejected),
-        ("Eligibility rejected", summary.eligibility_rejected),
-        ("Low relevance", summary.low_relevance),
-        ("Duplicates/applied", summary.duplicates_applied),
-        ("Qualified", summary.qualified),
-        ("Prepared", summary.prepared),
-        ("Submitted", summary.submitted),
-        ("Needs review", summary.needs_review),
-        ("Blocked", summary.blocked),
-        ("Failed", summary.failed),
-    )
-    for label, value in labels:
-        typer.echo(f"{label + ':':<22}{value}")
+    _print_autopilot_result(result)
+    if pilot_one:
+        _pilot_one(settings, repository, result)
+        return
     review_evaluations = [
         evaluation
         for evaluation in result.evaluations

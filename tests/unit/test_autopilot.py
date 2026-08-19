@@ -84,6 +84,10 @@ def test_only_sponsored_eligible_jobs_reach_ranking(tmp_path: Path) -> None:
     assert result.summary.visa_rejected == 1
     assert result.summary.eligibility_rejected == 1
     assert result.summary.needs_review == 1
+    assert result.rejection_reasons["SPONSORSHIP_EXPLICIT_NO"] == 1
+    assert result.rejection_reasons["SPONSORSHIP_UNKNOWN"] == 1
+    assert result.rejection_reasons["UNRELATED_ROLE"] == 1
+    assert result.ranked_candidates[0].job_id == eligible_id
 
 
 def test_package_review_routing_and_duplicate_protection(tmp_path: Path) -> None:

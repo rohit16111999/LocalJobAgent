@@ -55,6 +55,10 @@ Public LocalJobAgent v1 — live verified
   private-profile Ollama dry run restricted to enabled strong-history employers, and a one-page real-job
   package with 94 verified provenance claims.
 - Live-verified a real public application page safely stopping on CAPTCHA with no submission attempt.
+- Added aggregate rejection diagnostics, ranked-candidate output, realistic technical title variants,
+  and a three-attempt `--pilot-one` workflow without changing production thresholds or hard gates.
+- Corrected degenerate zero-vector 14b ranking by adding explicit score anchors and complete verified
+  bullet evidence; prepared a real Replit Product Engineer package in `READY_FOR_REVIEW` with no submit.
 
 ## Verification performed
 
@@ -62,7 +66,7 @@ Public LocalJobAgent v1 — live verified
 - `uv run ruff format --check .`: passed.
 - `uv run ruff check .`: passed; all checks passed.
 - `uv run mypy src`: passed; no issues in 34 source files.
-- `uv run pytest`: passed; 36 default tests, with 2 opt-in live tests skipped.
+- `uv run pytest`: passed; 52 default tests, with 2 opt-in live tests skipped.
 - Live Ollama/Playwright suite: 2 passed in 100.21 seconds.
 - `uv run pytest tests/unit/test_resume.py -q`: 8 passed, covering one-page PDF validation via `pypdf`,
   section order, links, relocation, canonical employer limits, certifications, GPA, dates, quantities,
@@ -73,6 +77,10 @@ Public LocalJobAgent v1 — live verified
 - `uv run jobagent profile validate --path tests/fixtures/profile`: passed with the fictional fixture.
 - Default `uv run jobagent profile validate`: expected exit 1 because no production profile has been created.
 - `uv run jobagent doctor`: passed with 0 FAIL and 2 WARN results.
+- One-job model comparison: 14b scored 24/SKIP in 118.14s; 8b scored 87/STRONG APPLY in 51.93s.
+  The disagreement exceeded policy, so the default remains `qwen3:14b`.
+- Corrected 14b pilot: Replit Product Engineer scored 90, generated a verified package, reached
+  `READY_FOR_REVIEW`, exposed no recognized fillable fields, and attempted no submission.
 
 ## Known issues
 

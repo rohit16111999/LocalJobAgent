@@ -12,7 +12,21 @@ from local_job_agent.models.workflow import EligibilityDecision
 _TARGET_TITLE = re.compile(
     r"\b(?:ai|artificial intelligence|applied ai|machine learning|ml|software|backend|"
     r"forward deployed|founding|platform|systems?|data)\s+(?:software\s+)?"
-    r"(?:engineer|scientist|developer)\b",
+    r"(?:engineer|scientist|developer)\b|"
+    r"\b(?:ai applications|generative ai|llm|agentic ai|product|full[- ]stack|"
+    r"ml platform|ml infrastructure|python|cloud(?: software)?|deployment) engineer\b|"
+    r"\b(?:software|backend) developer\b",
+    re.IGNORECASE,
+)
+_CONDITIONAL_TITLE = re.compile(
+    r"\b(?:solutions|implementation|customer) engineer\b|"
+    r"\bmember of technical staff\b|\bmts\b",
+    re.IGNORECASE,
+)
+_MTS_TITLE = re.compile(r"\bmember of technical staff\b|\bmts\b", re.IGNORECASE)
+_TECHNICAL_DESCRIPTION = re.compile(
+    r"\b(?:software|engineering|python|java|javascript|typescript|api|backend|cloud|"
+    r"machine learning|artificial intelligence|generative ai|llm|deploy(?:ment|ing))\b",
     re.IGNORECASE,
 )
 _UNRELATED_TITLE = re.compile(
@@ -36,6 +50,13 @@ _CLEARANCE = re.compile(
     re.IGNORECASE,
 )
 _CLOSED = re.compile(r"\b(?:position|role|requisition)\s+(?:is\s+)?(?:closed|filled)\b", re.I)
+
+
+def _title_is_targeted(job: NormalizedJob) -> bool:
+    return bool(
+        _TARGET_TITLE.search(job.title)
+        or (_CONDITIONAL_TITLE.search(job.title) and _TECHNICAL_DESCRIPTION.search(job.description))
+    )
 
 
 def _candidate_experience_years(profile: CandidateProfile, today: date | None = None) -> float:
@@ -72,7 +93,7 @@ def role_eligibility(
         reject("CITIZENSHIP_REQUIRED", "Posting explicitly requires U.S. citizenship")
     if _CLEARANCE.search(text):
         reject("CLEARANCE_REQUIRED", "Posting requires an active security clearance")
-    if _EXTREME_SENIORITY.search(job.title):
+    if _EXTREME_SENIORITY.search(job.title) and not _MTS_TITLE.search(job.title):
         reject("EXTREME_SENIORITY", "Title is above the configured realistic seniority range")
     if _MANAGEMENT.search(job.title) and re.search(
         r"\b(?:manage|lead)\s+(?:a\s+)?(?:team|organization)|direct reports?\b", text, re.I
@@ -80,7 +101,8 @@ def role_eligibility(
         reject("MANAGEMENT_REQUIRED", "Role requires people-management experience")
     if _UNRELATED_TITLE.search(job.title):
         reject("UNRELATED_ROLE", "Role title is outside the configured technical targets")
-    if not _TARGET_TITLE.search(job.title):
+    targeted_title = _title_is_targeted(job)
+    if not targeted_title:
         reject("LOW_ROLE_RELEVANCE", "Role title does not match configured engineering targets")
     if (
         "intern" in job.title.casefold()
@@ -115,7 +137,7 @@ def role_eligibility(
     if not location_ok:
         reject("LOCATION_MISMATCH", "Location conflicts with configured preferences")
 
-    relevance = 90 if _TARGET_TITLE.search(job.title) else 30
+    relevance = 90 if targeted_title else 30
     lowered_title = job.title.casefold()
     if any(token in lowered_title for token in ("ai", "machine learning", "forward deployed")):
         relevance = 100

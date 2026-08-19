@@ -112,6 +112,7 @@ overrides history; weak or unknown evidence never reaches automatic preparation.
 ```powershell
 uv run jobagent autopilot
 uv run jobagent autopilot --dry-run --limit 10
+uv run jobagent autopilot --pilot-one
 uv run jobagent review
 ```
 
@@ -119,6 +120,10 @@ Autopilot validates the profile, discovers enabled boards, deduplicates jobs, ap
 role gates, ranks only passing jobs through local Ollama, prepares high-confidence packages, and routes
 them to review. `--dry-run` performs no package or browser writes. Auto-submit remains unavailable:
 prepared applications require review and manual submission.
+
+`--pilot-one` ranks at most the configured batch, tries up to three candidates, prepares the first
+sponsor-compatible job scoring at least 60, opens the existing safe browser assistant, and always leaves
+the application unsubmitted in `READY_FOR_REVIEW`. Scores below 70 are labeled explicitly as pilot-only.
 
 ## Example CLI workflow
 

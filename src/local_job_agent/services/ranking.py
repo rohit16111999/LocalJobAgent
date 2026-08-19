@@ -71,12 +71,19 @@ def ollama_semantic(
 ) -> SemanticScore:
     evidence = {
         "skills": _profile_skills(profile),
-        "titles": [item.title for item in profile.experience],
-        "projects": [item.summary for item in profile.projects],
+        "experience": [
+            {"title": item.title, "bullets": [bullet.text for bullet in item.bullets]}
+            for item in profile.experience
+        ],
+        "projects": [
+            {"summary": item.summary, "bullets": [bullet.text for bullet in item.bullets]}
+            for item in profile.projects
+        ],
     }
     prompt = (
-        "Score semantic fit using only the supplied candidate evidence. "
-        "Do not infer missing facts. "
+        "Score verified candidate-to-job fit. Use 0 only when no relevant evidence exists; "
+        "50 means partial evidence; 100 means exceptionally strong direct evidence. "
+        "Use only the supplied evidence and do not invent facts. "
         f"Candidate evidence: {evidence}\n"
         f"Job title: {job.title}\n"
         f"Job description: {job.description[:12000]}"

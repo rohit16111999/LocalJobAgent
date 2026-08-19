@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
 from local_job_agent.config import Settings
@@ -13,6 +14,7 @@ from local_job_agent.models.workflow import (
     AutopilotResult,
     EligibilityDecision,
     JobEvaluation,
+    RankedCandidate,
     RunSummary,
 )
 from local_job_agent.services.application import build_resume_content, prepare_application
@@ -28,8 +30,16 @@ from local_job_agent.services.sponsorship import SponsorshipIndex
 from local_job_agent.sources.adapters import JobSourceClient
 
 
-def _already_processed(repository: Repository, job_id: int) -> bool:
-    return repository.application_for_job(job_id) is not None
+def _already_processed(
+    repository: Repository,
+    job_id: int,
+    *,
+    retry_blocked: bool,
+) -> bool:
+    application = repository.application_for_job(job_id)
+    if application is None:
+        return False
+    return not (retry_blocked and application[1] == ApplicationStatus.BLOCKED.value)
 
 
 def _save_outcome(
@@ -54,6 +64,7 @@ def run_autopilot(
     no_llm: bool = False,
     discover: bool = True,
     applications_root: Path = Path("applications"),
+    retry_blocked: bool = False,
 ) -> AutopilotResult:
     profile = load_profile(settings.profile_dir)
     sponsorship = SponsorshipIndex(
@@ -74,6 +85,8 @@ def run_autopilot(
         failures.extend(discovery.failures)
 
     evaluations: list[JobEvaluation] = []
+    rejection_reasons: Counter[str] = Counter()
+    ranked_candidates: list[RankedCandidate] = []
     candidates: list[tuple[NormalizedJob, SponsorshipDecision, EligibilityDecision]] = []
     enabled_companies = {
         target.name
@@ -86,12 +99,14 @@ def run_autopilot(
     for job in jobs:
         if job.id is None:
             continue
-        if _already_processed(repository, job.id):
+        if _already_processed(repository, job.id, retry_blocked=retry_blocked):
             summary.duplicates_applied += 1
+            rejection_reasons["DUPLICATE_OR_PROCESSED"] += 1
             continue
         sponsor = sponsorship.decide(job, strong_positions=settings.strong_sponsorship_positions)
         if sponsor.status is SponsorshipStatus.EXPLICIT_NO:
             summary.visa_rejected += 1
+            rejection_reasons["SPONSORSHIP_EXPLICIT_NO"] += 1
             evaluation = JobEvaluation(
                 job_id=job.id,
                 sponsorship=sponsor,
@@ -103,6 +118,7 @@ def run_autopilot(
             continue
         if not sponsor.passes_gate:
             summary.needs_review += 1
+            rejection_reasons[f"SPONSORSHIP_{sponsor.status.value}"] += 1
             evaluation = JobEvaluation(
                 job_id=job.id,
                 sponsorship=sponsor,
@@ -124,6 +140,7 @@ def run_autopilot(
         )
         if not eligibility.eligible:
             summary.eligibility_rejected += 1
+            rejection_reasons.update(eligibility.reason_codes)
             if "LOW_ROLE_RELEVANCE" in eligibility.reason_codes:
                 summary.low_relevance += 1
             evaluation = JobEvaluation(
@@ -166,6 +183,18 @@ def run_autopilot(
                 sponsorship=sponsor,
             )
             repository.save_score(score)
+            ranked_candidates.append(
+                RankedCandidate(
+                    job_id=job.id or 0,
+                    company=job.company,
+                    title=job.title,
+                    location=job.location,
+                    sponsorship_status=sponsor.status.value,
+                    role_relevance=eligibility.role_relevance,
+                    fit_score=score.overall,
+                    recommendation=score.recommendation,
+                )
+            )
             if score.overall < settings.review_minimum_score:
                 summary.low_relevance += 1
                 evaluation = JobEvaluation(
@@ -237,4 +266,10 @@ def run_autopilot(
         summary=summary,
         evaluations=evaluations,
         discovery_failures=failures,
+        rejection_reasons=dict(rejection_reasons.most_common()),
+        ranked_candidates=sorted(
+            ranked_candidates,
+            key=lambda candidate: candidate.fit_score,
+            reverse=True,
+        ),
     )
