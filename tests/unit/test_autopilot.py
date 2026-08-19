@@ -6,7 +6,9 @@ from local_job_agent.config import Settings
 from local_job_agent.database.repository import Repository
 from local_job_agent.database.session import create_database
 from local_job_agent.models.job import ApplicationStatus, JobSource, NormalizedJob, WorkplaceType
+from local_job_agent.services.application import professional_resume_filename
 from local_job_agent.services.autopilot import run_autopilot
+from local_job_agent.services.profile import load_profile
 from local_job_agent.services.sponsorship import SponsorshipIndex
 
 PROFILE = Path(__file__).parents[1] / "fixtures" / "profile"
@@ -111,7 +113,7 @@ def test_package_review_routing_and_duplicate_protection(tmp_path: Path) -> None
     assert application is not None
     assert application[1] == ApplicationStatus.READY_FOR_REVIEW.value
     assert application[2] is not None
-    assert (Path(application[2]) / "resume.pdf").is_file()
+    assert (Path(application[2]) / professional_resume_filename(load_profile(PROFILE))).is_file()
 
     repository.transition(job_id, ApplicationStatus.SUBMITTED)
     second = run_autopilot(settings, repository, no_llm=True, discover=False)

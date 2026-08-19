@@ -3,10 +3,18 @@ from unittest.mock import Mock
 
 from local_job_agent.browser.safety import (
     BrowserDisposition,
+    _matching_option,
     _open_ashby_application,
     analyze_form_html,
 )
-from local_job_agent.services.answers import AnswerCategory, answer_question
+from local_job_agent.models.job import JobSource, NormalizedJob
+from local_job_agent.services.answers import (
+    AnswerCategory,
+    QualitativeAnswer,
+    QualitativeAnswerBatch,
+    answer_question,
+    generate_qualitative_answers,
+)
 from local_job_agent.services.profile import load_profile
 
 PROFILE = Path(__file__).parents[1] / "fixtures" / "profile"
@@ -60,3 +68,67 @@ def test_ashby_navigation_blocks_when_no_application_control_exists() -> None:
     reason = _open_ashby_application(page)
 
     assert reason == "Ashby Application tab was not available"
+
+
+def test_experience_question_is_answered_from_verified_dates() -> None:
+    profile = load_profile(PROFILE)
+    answer = answer_question(
+        "Do you have 20+ years of professional software engineering experience?", profile
+    )
+    assert answer.category is AnswerCategory.DETERMINISTIC
+    assert answer.value == "No"
+    assert _matching_option("3.33", ["1-2 years", "3-5 years", "6-8 years"]) == "3-5 years"
+
+
+def test_qualitative_and_unsafe_fields_require_human_review() -> None:
+    profile = load_profile(PROFILE)
+    qualitative = answer_question("Why do you want to work here?", profile)
+    demographic = answer_question("What is your gender?", profile)
+    salary = answer_question("What is your desired salary?", profile)
+    assert qualitative.category is AnswerCategory.CUSTOM_QUALITATIVE
+    assert qualitative.requires_review
+    assert demographic.category is AnswerCategory.OPTIONAL_DEMOGRAPHIC
+    assert salary.category is AnswerCategory.HIGH_RISK
+    assert demographic.value is None and salary.value is None
+
+    relocation = answer_question(
+        "Are you able to work from Foster City if open to relocation?", profile
+    )
+    assert relocation.value == "No"
+    assert relocation.source_ids == ["preferences.willing_to_relocate"]
+
+
+def test_qualitative_questions_are_batched_and_remain_review_required() -> None:
+    class FakeClient:
+        calls = 0
+
+        def structured(self, prompt: str, schema: type[QualitativeAnswerBatch]):
+            self.calls += 1
+            assert "q1" in prompt and "q2" in prompt
+            answer = " ".join(["Grounded fictional engineering evidence"] * 20)
+            return schema(
+                answers=[
+                    QualitativeAnswer(question_id="q1", answer=answer),
+                    QualitativeAnswer(question_id="q2", answer=answer),
+                ]
+            )
+
+    client = FakeClient()
+    profile = load_profile(PROFILE)
+    job = NormalizedJob(
+        source=JobSource.ASHBY,
+        source_job_id="fictional-qualitative",
+        canonical_url="https://example.invalid/jobs/qualitative",
+        company="Fictional Company",
+        title="Software Engineer",
+        description="Build fictional Python services.",
+    )
+    drafts = generate_qualitative_answers(
+        {"q1": "Why this role?", "q2": "Describe a relevant project."},
+        job,
+        profile,
+        client,  # type: ignore[arg-type]
+    )
+    assert client.calls == 1
+    assert set(drafts) == {"q1", "q2"}
+    assert all(answer.requires_review for answer in drafts.values())

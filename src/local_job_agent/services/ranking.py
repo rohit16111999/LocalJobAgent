@@ -8,6 +8,8 @@ from local_job_agent.llm.client import OllamaClient
 from local_job_agent.models.candidate import CandidateProfile
 from local_job_agent.models.job import FitResult, NormalizedJob, SemanticScore, WorkplaceType
 from local_job_agent.models.sponsorship import SponsorshipDecision, SponsorshipStatus
+from local_job_agent.models.workflow import ExperienceDecision
+from local_job_agent.services.eligibility import assess_experience
 
 
 def _tokens(values: list[str]) -> set[str]:
@@ -118,10 +120,32 @@ def rank_job(
         + location * 0.10
         + authorization * 0.10
     )
+    candidate_years, required_years, requirement_type, gap_years, experience_decision = (
+        assess_experience(job, profile)
+    )
+    gaps = list(semantic.gaps)
+    if gap_years:
+        gaps.append(
+            f"Verified experience is {gap_years:.2f} years below the "
+            f"{required_years:.0f}-year {requirement_type.value.casefold()} requirement"
+        )
+    if experience_decision in {
+        ExperienceDecision.PREFERRED_GAP,
+        ExperienceDecision.FLEXIBLE_GAP,
+    }:
+        overall = max(0, overall - min(15, round(gap_years * 5)))
+    elif experience_decision is ExperienceDecision.REACH_APPLY:
+        overall = min(overall, 79)
+    elif experience_decision is ExperienceDecision.SKIP:
+        blockers.append("Explicit minimum experience gap exceeds one year")
     if blockers:
         overall = min(overall, 49)
     recommendation = (
-        "APPLY NOW"
+        "REACH APPLY"
+        if experience_decision is ExperienceDecision.REACH_APPLY
+        else "REVIEW"
+        if experience_decision is ExperienceDecision.REVIEW
+        else "APPLY NOW"
         if overall >= 90
         else "STRONG APPLY"
         if overall >= 80
@@ -140,10 +164,15 @@ def rank_job(
         location=location,
         work_authorization=authorization,
         hard_blockers=blockers,
-        gaps=semantic.gaps,
+        gaps=gaps,
         recommendation=recommendation,
         rationale=semantic.rationale,
         model=model,
         sponsorship_status=sponsorship.status.value if sponsorship else None,
         sponsorship_reason=sponsorship.reason if sponsorship else None,
+        candidate_experience_years=candidate_years,
+        job_required_experience_years=required_years,
+        experience_requirement_type=requirement_type.value,
+        experience_gap_years=gap_years,
+        experience_decision=experience_decision.value,
     )

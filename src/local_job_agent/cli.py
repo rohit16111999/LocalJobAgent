@@ -462,7 +462,8 @@ def apply(
     try:
         profile = load_profile(settings.profile_dir)
         _gate_job(settings, job, profile)
-        assist_application(job, profile, package)
+        client = OllamaClient(str(settings.ollama_url), settings.ollama_model, timeout=180)
+        assist_application(job, profile, package, client=client)
     except (ProfileLoadError, BrowserUnavailable) as error:
         typer.echo(f"FAIL  Apply  {error}", err=True)
         raise typer.Exit(code=1) from error

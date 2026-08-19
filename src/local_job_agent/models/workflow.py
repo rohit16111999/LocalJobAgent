@@ -2,9 +2,28 @@
 
 from __future__ import annotations
 
+from enum import StrEnum
+
 from pydantic import BaseModel, Field
 
 from local_job_agent.models.sponsorship import SponsorshipDecision
+
+
+class ExperienceRequirementType(StrEnum):
+    NONE = "NONE"
+    REQUIRED = "REQUIRED"
+    PREFERRED = "PREFERRED"
+    FLEXIBLE = "FLEXIBLE"
+    UNCERTAIN = "UNCERTAIN"
+
+
+class ExperienceDecision(StrEnum):
+    MEETS = "MEETS"
+    REACH_APPLY = "REACH_APPLY"
+    SKIP = "SKIP"
+    PREFERRED_GAP = "PREFERRED_GAP"
+    FLEXIBLE_GAP = "FLEXIBLE_GAP"
+    REVIEW = "REVIEW"
 
 
 class EligibilityDecision(BaseModel):
@@ -12,6 +31,11 @@ class EligibilityDecision(BaseModel):
     role_relevance: int = Field(ge=0, le=100)
     reason_codes: list[str] = Field(default_factory=list)
     reasons: list[str] = Field(default_factory=list)
+    candidate_experience_years: float
+    job_required_experience_years: float | None = None
+    experience_requirement_type: ExperienceRequirementType
+    experience_gap_years: float = 0
+    experience_decision: ExperienceDecision
 
 
 class JobEvaluation(BaseModel):

@@ -1046,8 +1046,9 @@ def prepare_application(
     package.mkdir(parents=True)
 
     content = build_resume_content(profile, job)
-    page_count = render_one_page_resume(package / "resume.pdf", profile, content)
-    bottom_content_position = round(_bottom_content_position(package / "resume.pdf"), 1)
+    resume_path = package / professional_resume_filename(profile)
+    page_count = render_one_page_resume(resume_path, profile, content)
+    bottom_content_position = round(_bottom_content_position(resume_path), 1)
     claims = _claims(content)
     index = build_provenance_index(profile)
     unknown = {source for claim in claims for source in claim.source_ids if source not in index}
@@ -1083,3 +1084,13 @@ def prepare_application(
         encoding="utf-8",
     )
     return package
+
+
+def professional_resume_filename(profile: CandidateProfile) -> str:
+    """Return a filesystem-safe professional filename derived from structured identity."""
+
+    name = profile.identity.legal_name or profile.identity.preferred_name
+    name_parts = re.findall(r"[A-Za-z0-9]+", name)
+    selected_parts = name_parts if len(name_parts) < 2 else (name_parts[0], name_parts[-1])
+    safe_name = "_".join(selected_parts)
+    return f"{safe_name}_Resume.pdf"

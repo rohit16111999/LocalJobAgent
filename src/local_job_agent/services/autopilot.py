@@ -13,6 +13,7 @@ from local_job_agent.models.sponsorship import SponsorshipDecision, SponsorshipS
 from local_job_agent.models.workflow import (
     AutopilotResult,
     EligibilityDecision,
+    ExperienceDecision,
     JobEvaluation,
     RankedCandidate,
     RunSummary,
@@ -207,6 +208,28 @@ def run_autopilot(
                 )
                 evaluations.append(evaluation)
                 _save_outcome(repository, evaluation, ApplicationStatus.SKIPPED, dry_run=dry_run)
+                continue
+            if eligibility.experience_decision in {
+                ExperienceDecision.REACH_APPLY,
+                ExperienceDecision.REVIEW,
+            }:
+                summary.qualified += 1
+                summary.needs_review += 1
+                evaluation = JobEvaluation(
+                    job_id=job.id or 0,
+                    sponsorship=sponsor,
+                    eligibility=eligibility,
+                    fit_score=score.overall,
+                    outcome=ApplicationStatus.READY_FOR_REVIEW.value,
+                    reason=f"Experience policy requires {eligibility.experience_decision.value}",
+                )
+                evaluations.append(evaluation)
+                _save_outcome(
+                    repository,
+                    evaluation,
+                    ApplicationStatus.READY_FOR_REVIEW,
+                    dry_run=dry_run,
+                )
                 continue
             summary.qualified += 1
             if score.overall < settings.autopilot_minimum_score:

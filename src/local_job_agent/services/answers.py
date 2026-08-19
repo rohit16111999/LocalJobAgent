@@ -7,7 +7,10 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
+from local_job_agent.llm.client import OllamaClient
 from local_job_agent.models.candidate import CandidateProfile
+from local_job_agent.models.job import NormalizedJob
+from local_job_agent.services.eligibility import candidate_experience_years
 
 
 class AnswerCategory(StrEnum):
@@ -24,6 +27,15 @@ class GroundedAnswer(BaseModel):
     source_ids: list[str] = Field(default_factory=list)
     requires_review: bool = False
     reason: str
+
+
+class QualitativeAnswer(BaseModel):
+    question_id: str
+    answer: str
+
+
+class QualitativeAnswerBatch(BaseModel):
+    answers: list[QualitativeAnswer]
 
 
 def _normalized(value: str) -> str:
@@ -87,6 +99,24 @@ def answer_catalog(profile: CandidateProfile) -> dict[str, GroundedAnswer]:
         )
     if profile.work_authorizations:
         authorization = profile.work_authorizations[0]
+        authorization_text = f"{authorization.status} {authorization.explanation}".casefold()
+        explicitly_authorized = bool(
+            re.search(
+                r"\b(?:authorized to work|currently authorized|citizen|permanent resident|"
+                r"green card)\b",
+                authorization_text,
+            )
+        ) and not bool(re.search(r"\bnot authorized\b", authorization_text))
+        if explicitly_authorized:
+            catalog["work authorization"] = GroundedAnswer(
+                category=AnswerCategory.DETERMINISTIC,
+                value="Yes",
+                source_ids=[
+                    f"work_authorizations.{authorization.id}.status",
+                    f"work_authorizations.{authorization.id}.explanation",
+                ],
+                reason="Structured work-authorization fact",
+            )
         catalog["sponsorship now"] = GroundedAnswer(
             category=AnswerCategory.DETERMINISTIC,
             value="Yes" if authorization.requires_sponsorship_now else "No",
@@ -98,6 +128,20 @@ def answer_catalog(profile: CandidateProfile) -> dict[str, GroundedAnswer]:
             value="Yes" if authorization.requires_sponsorship_future else "No",
             source_ids=[f"work_authorizations.{authorization.id}.requires_sponsorship_future"],
             reason="Structured work-authorization fact",
+        )
+    if profile.education:
+        education = profile.education[0]
+        catalog["school"] = GroundedAnswer(
+            category=AnswerCategory.DETERMINISTIC,
+            value=education.institution,
+            source_ids=[f"education.{education.id}.institution"],
+            reason="Structured education fact",
+        )
+        catalog["degree"] = GroundedAnswer(
+            category=AnswerCategory.DETERMINISTIC,
+            value=education.degree,
+            source_ids=[f"education.{education.id}.degree"],
+            reason="Structured education fact",
         )
     return catalog
 
@@ -111,14 +155,66 @@ def answer_question(question: str, profile: CandidateProfile) -> GroundedAnswer:
             reason="Optional demographic answer requires an explicit stored preference",
         )
     if re.search(
-        r"\b(?:attest|certify|under penalty|background check|legal agreement)\b", normalized
+        r"\b(?:attest|certify|under penalty|background check|legal agreement|criminal|"
+        r"conviction|salary|compensation)\b",
+        normalized,
     ):
         return GroundedAnswer(
             category=AnswerCategory.HIGH_RISK,
             requires_review=True,
             reason="Legal or ambiguous attestation requires human judgment",
         )
+    experience_match = re.search(r"\b(\d{1,2})\s*(?:plus|\+)?\s*years?\b", normalized)
+    if experience_match and re.search(r"\b(?:do you have|have you|experience)\b", normalized):
+        required = float(experience_match.group(1))
+        years = candidate_experience_years(profile)
+        return GroundedAnswer(
+            category=AnswerCategory.DETERMINISTIC,
+            value="Yes" if years >= required else "No",
+            source_ids=[
+                source
+                for item in profile.experience
+                for source in (
+                    f"experience.{item.id}.start_date",
+                    f"experience.{item.id}.end_date",
+                )
+            ],
+            reason=f"Compared {years:.2f} verified non-overlapping years with {required:.0f}",
+        )
+    if "how many years" in normalized and "experience" in normalized:
+        years = candidate_experience_years(profile)
+        return GroundedAnswer(
+            category=AnswerCategory.DETERMINISTIC,
+            value=f"{years:.2f}",
+            source_ids=[
+                source
+                for item in profile.experience
+                for source in (
+                    f"experience.{item.id}.start_date",
+                    f"experience.{item.id}.end_date",
+                )
+            ],
+            reason="Calculated verified non-overlapping professional experience",
+        )
     catalog = answer_catalog(profile)
+    if "legally authorized" in normalized or "authorized to work" in normalized:
+        return catalog.get(
+            "work authorization",
+            GroundedAnswer(
+                category=AnswerCategory.UNKNOWN,
+                requires_review=True,
+                reason="No structured work-authorization fact is available",
+            ),
+        )
+    if "relocat" in normalized:
+        return catalog.get(
+            "relocation",
+            GroundedAnswer(
+                category=AnswerCategory.UNKNOWN,
+                requires_review=True,
+                reason="No structured relocation preference is available",
+            ),
+        )
     if "sponsor" in normalized:
         key = "sponsorship future" if "future" in normalized else "sponsorship now"
         return catalog.get(
@@ -129,9 +225,6 @@ def answer_question(question: str, profile: CandidateProfile) -> GroundedAnswer:
                 reason="No structured immigration answer is available",
             ),
         )
-    for key, answer in catalog.items():
-        if key in normalized:
-            return answer
     for reusable in profile.application_answers:
         if _normalized(reusable.question) == normalized:
             return GroundedAnswer(
@@ -144,8 +237,90 @@ def answer_question(question: str, profile: CandidateProfile) -> GroundedAnswer:
                 source_ids=reusable.source_ids,
                 reason="Exact match to a stored verified application answer",
             )
+    identity_fields = (
+        "full name",
+        "preferred name",
+        "email",
+        "phone",
+        "linkedin",
+        "github",
+        "school",
+        "degree",
+    )
+    for key in identity_fields:
+        if normalized == key or f"your {key}" in normalized:
+            answer = catalog.get(key)
+            if answer:
+                return answer
+    if normalized in {"city", "location", "current city", "current location"}:
+        answer = catalog.get("city")
+        if answer:
+            return answer
+    if re.search(
+        r"\b(?:why|excites|strong fit|relevant project|relevant experience|tell us about|"
+        r"describe)\b",
+        normalized,
+    ):
+        return GroundedAnswer(
+            category=AnswerCategory.CUSTOM_QUALITATIVE,
+            requires_review=True,
+            reason="Grounded qualitative answer can be drafted for human review",
+        )
     return GroundedAnswer(
         category=AnswerCategory.UNKNOWN,
         requires_review=True,
         reason="No adequately grounded answer is available",
     )
+
+
+def generate_qualitative_answers(
+    questions: dict[str, str],
+    job: NormalizedJob,
+    profile: CandidateProfile,
+    client: OllamaClient,
+) -> dict[str, GroundedAnswer]:
+    """Draft all supported qualitative fields in one local structured request."""
+
+    if not questions:
+        return {}
+    evidence: list[tuple[str, str]] = []
+    for experience in profile.experience:
+        evidence.extend(
+            (f"experience.{experience.id}.bullets.{bullet.id}.text", bullet.text)
+            for bullet in experience.bullets
+        )
+    for project in profile.projects:
+        evidence.append((f"projects.{project.id}.summary", project.summary))
+        evidence.extend(
+            (f"projects.{project.id}.bullets.{bullet.id}.text", bullet.text)
+            for bullet in project.bullets
+        )
+    for group in profile.skill_groups:
+        evidence.extend(
+            (f"skill_groups.{group.id}.skills.{index}", skill)
+            for index, skill in enumerate(group.skills)
+        )
+    prompt = (
+        "Draft concise application answers using only the supplied posting and verified evidence. "
+        "Do not invent candidate facts, metrics, company facts, or product usage. "
+        "Target 60-150 words "
+        "per answer. Return exactly one answer for each question_id.\n"
+        f"Company: {job.company}\nRole: {job.title}\nPosting: {job.description[:10000]}\n"
+        f"Verified evidence: {evidence}\nQuestions: {questions}"
+    )
+    batch = client.structured(prompt, QualitativeAnswerBatch)
+    expected = set(questions)
+    if {item.question_id for item in batch.answers} != expected:
+        return {}
+    sources = [source_id for source_id, _ in evidence]
+    return {
+        item.question_id: GroundedAnswer(
+            category=AnswerCategory.CUSTOM_QUALITATIVE,
+            value=item.answer.strip(),
+            source_ids=sources,
+            requires_review=True,
+            reason="Local LLM draft grounded in posting and structured profile evidence",
+        )
+        for item in batch.answers
+        if 20 <= len(item.answer.split()) <= 180
+    }

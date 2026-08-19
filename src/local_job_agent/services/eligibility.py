@@ -7,7 +7,11 @@ from datetime import UTC, date, datetime, timedelta
 
 from local_job_agent.models.candidate import CandidateProfile
 from local_job_agent.models.job import NormalizedJob, WorkplaceType
-from local_job_agent.models.workflow import EligibilityDecision
+from local_job_agent.models.workflow import (
+    EligibilityDecision,
+    ExperienceDecision,
+    ExperienceRequirementType,
+)
 
 _TARGET_TITLE = re.compile(
     r"\b(?:ai|artificial intelligence|applied ai|machine learning|ml|software|backend|"
@@ -50,6 +54,7 @@ _CLEARANCE = re.compile(
     re.IGNORECASE,
 )
 _CLOSED = re.compile(r"\b(?:position|role|requisition)\s+(?:is\s+)?(?:closed|filled)\b", re.I)
+_EXPERIENCE = re.compile(r"\b(\d{1,2})(?:\s*(?:-|\u2013)\s*\d{1,2})?\+?\s+years?\b", re.I)
 
 
 def _title_is_targeted(job: NormalizedJob) -> bool:
@@ -59,7 +64,7 @@ def _title_is_targeted(job: NormalizedJob) -> bool:
     )
 
 
-def _candidate_experience_years(profile: CandidateProfile, today: date | None = None) -> float:
+def candidate_experience_years(profile: CandidateProfile, today: date | None = None) -> float:
     current = today or date.today()
     months: set[tuple[int, int]] = set()
     for record in profile.experience:
@@ -72,6 +77,66 @@ def _candidate_experience_years(profile: CandidateProfile, today: date | None = 
                 year += 1
                 month = 1
     return len(months) / 12
+
+
+def experience_requirement(job: NormalizedJob) -> tuple[float | None, ExperienceRequirementType]:
+    """Extract the strongest experience requirement with its surrounding qualification context."""
+
+    matches: list[tuple[float, ExperienceRequirementType]] = []
+    lines = [line.strip() for line in job.description.splitlines() if line.strip()]
+    for index, line in enumerate(lines):
+        context = " ".join(lines[max(0, index - 2) : index + 1]).casefold()
+        for match in _EXPERIENCE.finditer(line):
+            years = float(match.group(1))
+            local = line.casefold()
+            if "or equivalent" in local or (
+                re.search(r"(?:-|\u2013)", match.group(0))
+                and not re.search(r"\b(?:required|minimum|must have|requires?)\b", context)
+            ):
+                kind = ExperienceRequirementType.FLEXIBLE
+            elif re.search(r"\b(?:preferred|ideally|ideal candidate)\b", context):
+                kind = ExperienceRequirementType.PREFERRED
+            elif re.search(
+                r"\b(?:required|minimum|must have|requires?|basic qualifications?)\b", context
+            ):
+                kind = ExperienceRequirementType.REQUIRED
+            else:
+                kind = ExperienceRequirementType.UNCERTAIN
+            matches.append((years, kind))
+    if not matches and job.minimum_experience is not None:
+        return float(job.minimum_experience), ExperienceRequirementType.UNCERTAIN
+    if not matches:
+        return None, ExperienceRequirementType.NONE
+    priority = {
+        ExperienceRequirementType.REQUIRED: 4,
+        ExperienceRequirementType.PREFERRED: 3,
+        ExperienceRequirementType.FLEXIBLE: 2,
+        ExperienceRequirementType.UNCERTAIN: 1,
+        ExperienceRequirementType.NONE: 0,
+    }
+    return max(matches, key=lambda item: (priority[item[1]], item[0]))
+
+
+def assess_experience(
+    job: NormalizedJob,
+    profile: CandidateProfile,
+    *,
+    today: date | None = None,
+) -> tuple[float, float | None, ExperienceRequirementType, float, ExperienceDecision]:
+    candidate = round(candidate_experience_years(profile, today), 2)
+    required, kind = experience_requirement(job)
+    gap = round(max(0.0, (required or 0.0) - candidate), 2)
+    if required is None or gap == 0:
+        decision = ExperienceDecision.MEETS
+    elif kind is ExperienceRequirementType.REQUIRED:
+        decision = ExperienceDecision.REACH_APPLY if gap <= 1 else ExperienceDecision.SKIP
+    elif kind is ExperienceRequirementType.PREFERRED:
+        decision = ExperienceDecision.PREFERRED_GAP
+    elif kind is ExperienceRequirementType.FLEXIBLE:
+        decision = ExperienceDecision.FLEXIBLE_GAP
+    else:
+        decision = ExperienceDecision.REVIEW
+    return candidate, required, kind, gap, decision
 
 
 def role_eligibility(
@@ -109,15 +174,20 @@ def role_eligibility(
         and "internship" not in profile.preferences.employment_types
     ):
         reject("INTERNSHIP_INELIGIBLE", "Internships are not enabled in candidate preferences")
-    candidate_years = _candidate_experience_years(profile)
-    if (
-        job.minimum_experience is not None
-        and job.minimum_experience >= 7
-        and job.minimum_experience > candidate_years + 2
-    ):
+    candidate_years, required_years, requirement_type, gap_years, experience_decision = (
+        assess_experience(job, profile)
+    )
+    if experience_decision is ExperienceDecision.SKIP:
         reject(
             "EXPERIENCE_GAP",
-            "Minimum experience materially exceeds verified candidate experience",
+            "Explicit minimum experience exceeds verified candidate experience "
+            "by more than one year",
+        )
+    elif experience_decision is not ExperienceDecision.MEETS:
+        reasons.append(
+            f"Experience decision {experience_decision.value}: "
+            f"verified {candidate_years:.2f} years, "
+            f"posting {required_years:.0f} years ({requirement_type.value})"
         )
     if _CLOSED.search(job.description):
         reject("CLOSED", "Posting text indicates the role is closed or filled")
@@ -152,4 +222,9 @@ def role_eligibility(
         role_relevance=relevance,
         reason_codes=codes,
         reasons=reasons,
+        candidate_experience_years=candidate_years,
+        job_required_experience_years=required_years,
+        experience_requirement_type=requirement_type,
+        experience_gap_years=gap_years,
+        experience_decision=experience_decision,
     )

@@ -4,7 +4,7 @@ from pathlib import Path
 from local_job_agent.database.repository import Repository
 from local_job_agent.database.session import create_database
 from local_job_agent.models.job import ApplicationStatus
-from local_job_agent.services.application import prepare_application
+from local_job_agent.services.application import prepare_application, professional_resume_filename
 from local_job_agent.services.profile import load_profile
 from local_job_agent.services.ranking import fallback_semantic, rank_job
 from local_job_agent.sources.adapters import parse_ashby, parse_greenhouse, parse_lever
@@ -45,7 +45,7 @@ def test_profile_to_ingestion_ranking_package_and_tracking(tmp_path: Path) -> No
 
     assert repository.latest_score(first_id) == score
     assert (package / "resume.md").is_file()
-    assert (package / "resume.pdf").stat().st_size > 1000
+    assert (package / professional_resume_filename(profile)).stat().st_size > 1000
     assert json.loads((package / "review.json").read_text())["submit_allowed"] is False
     claims = json.loads((package / "provenance.json").read_text())
     assert claims and all(claim["verified"] for claim in claims)

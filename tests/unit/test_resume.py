@@ -24,6 +24,7 @@ from local_job_agent.services.application import (
     emphasize_quantities,
     format_month_year,
     prepare_application,
+    professional_resume_filename,
 )
 from local_job_agent.services.profile import load_profile
 
@@ -209,7 +210,7 @@ def test_one_page_header_links_order_and_provenance(tmp_path: Path) -> None:
         "workflows for cross-border payments."
     )
     package = prepare_application(tmp_path, _job(), profile, None)
-    reader = PdfReader(package / "resume.pdf")
+    reader = PdfReader(package / professional_resume_filename(profile))
     text = reader.pages[0].extract_text()
 
     assert len(reader.pages) == 1
@@ -273,7 +274,11 @@ def test_one_page_header_links_order_and_provenance(tmp_path: Path) -> None:
 
 def test_relocation_is_omitted_when_false(tmp_path: Path) -> None:
     package = prepare_application(tmp_path, _job(), _linked_profile(False), None)
-    text = PdfReader(package / "resume.pdf").pages[0].extract_text()
+    text = (
+        PdfReader(package / professional_resume_filename(_linked_profile(False)))
+        .pages[0]
+        .extract_text()
+    )
 
     assert "Open to Relocation" not in text
 
@@ -492,7 +497,7 @@ def test_project_date_display_avoids_duplicate_or_trailing_range(tmp_path: Path)
         profile.model_copy(update={"projects": projects}),
         None,
     )
-    text = PdfReader(package / "resume.pdf").pages[0].extract_text()
+    text = PdfReader(package / professional_resume_filename(profile)).pages[0].extract_text()
 
     assert "Jan 2026 - Jan 2026" not in text
     assert "Single Month Project" in text and "Jan 2026" in text
@@ -560,8 +565,7 @@ def test_certifications_and_gpa_render_compactly_with_provenance(tmp_path: Path)
     ]
     tailored = profile.model_copy(update={"certifications": certifications, "education": education})
     package = prepare_application(tmp_path, _job(), tailored, None)
-    text = PdfReader(package / "resume.pdf").pages[0].extract_text()
-
+    text = PdfReader(package / professional_resume_filename(tailored)).pages[0].extract_text()
     assert "Certifications: Fictional Python Practitioner | Fictional Cloud Engineer" in text
     assert "GPA: 3.77/4.00" in text
     assert "B.S. Computer Science" in text
@@ -570,3 +574,7 @@ def test_certifications_and_gpa_render_compactly_with_provenance(tmp_path: Path)
     source_ids = {source_id for claim in provenance for source_id in claim["source_ids"]}
     assert "certifications.fictional_cloud.name" in source_ids
     assert "education.example_state_bs.details.1" in source_ids
+
+
+def test_professional_resume_filename_uses_structured_full_name() -> None:
+    assert professional_resume_filename(load_profile(PROFILE_DIR)) == "Casey_Example_Resume.pdf"
