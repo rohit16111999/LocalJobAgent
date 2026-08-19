@@ -2,7 +2,7 @@
 
 ## Current phase
 
-Core LocalJobAgent v1 — live verified
+Public LocalJobAgent v1 — live verified
 
 ## Completed checkpoints
 
@@ -42,6 +42,10 @@ Core LocalJobAgent v1 — live verified
   retaining 3/4/1 employment evidence and one bullet for every other default project.
 - Added evidence-gated concise display wording, compact certification exam-code removal, and the final
   LocalJobAgent/ExceptionOS/Distributed Metadata Store/EntitleGuard/ProofPay master ordering.
+- Published the audited repository on GitHub with `main` as the default branch and verified that no
+  private profiles, generated applications/resumes, databases, browser state, or secrets are public.
+- Added the verified public LocalJobAgent URL to the ignored private profile and validated the real
+  one-page master resume's text layer, provenance, Education section, and intended URI annotations.
 
 ## Verification performed
 
@@ -72,4 +76,4 @@ None for the core v1 workflow.
 
 ## Exact next step
 
-Use the fictional-data-verified core workflow. Deferred optional features remain out of scope.
+Use the published, locally verified core workflow. Deferred optional features remain out of scope.
