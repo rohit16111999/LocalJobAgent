@@ -1,60 +1,97 @@
 # LocalJobAgent
 
-LocalJobAgent is a privacy-first, local job-search and application assistant. It is being
-built as a typed Python application with SQLite persistence, pluggable public job sources,
-an Ollama-only LLM boundary, and human-reviewed browser assistance.
+A privacy-first local AI agent for job discovery, ranking, truthful application preparation,
+and human-reviewed browser assistance.
 
-The runtime does not require a cloud LLM. Candidate facts, generated documents, rankings,
-and application history remain on the local filesystem. The browser assistant will never
-submit an application; final submission is always a manual user action.
+LocalJobAgent ingests public Greenhouse, Lever, and Ashby job boards, normalizes postings into
+typed records, deduplicates them in SQLite, applies deterministic eligibility rules, and ranks
+eligible roles with a local Ollama model. It can then build a provenance-backed application
+package, produce an ATS-readable one-page resume, assist with ordinary form fields in a visible
+Chromium session, and track the application lifecycle.
 
-## Current state
+The browser layer has no submit capability. It stops before final submission and leaves the user
+in control.
 
-Phase 0 establishes the package, safety rules, architecture, tooling, and a read-only
-environment diagnostic. See [STATUS.md](STATUS.md) for the exact implementation status.
+## Key features
 
-## Development setup
+- Public ATS ingestion for Greenhouse, Lever, and Ashby with conservative HTTP behavior.
+- Typed normalization and source/URL deduplication backed by SQLAlchemy and SQLite.
+- Deterministic eligibility gates before schema-validated local LLM ranking.
+- Local application packages containing job snapshots, fit results, resume files, answers,
+  provenance, and a human-review gate.
+- Evidence-backed resume tailoring: generated claims resolve to structured candidate source IDs.
+- ATS-safe PDF text and real URI annotations for verified email, profile, and project links.
+- Visible Playwright-assisted form filling with an enforced hard stop before submission.
+- Application state and event tracking in the local database.
+- Fictional fixtures plus unit, integration, local Ollama, and Chromium safety tests.
 
-Python 3.12+ and `uv` are recommended:
+## Workflow
 
-```powershell
-uv sync --extra dev
-uv run jobagent doctor
-uv run pytest
-uv run ruff check .
-uv run mypy src
+```mermaid
+flowchart LR
+    A[Public ATS job sources] --> B[Normalize and deduplicate]
+    B --> C[Deterministic eligibility]
+    C --> D[Local Ollama ranking]
+    D --> E[Inspect]
+    E --> F[Truthful application preparation]
+    F --> G[Provenance and fact verification]
+    G --> H[Human-in-the-loop browser assistance]
+    H --> I[Application tracking]
 ```
 
-Copy `.env.example` to `.env` only when you need non-default configuration. Never commit
-the `.env` file or production profile data.
+The stages exchange typed data rather than conversational transcripts. Job postings, scraped HTML,
+and model output are treated as untrusted inputs. Deterministic policies control factual constraints
+and submission safety; the local LLM is reserved for semantic scoring.
 
-## Runtime configuration
+## Privacy and safety model
 
-All settings are optional and use the `JOBAGENT_` prefix:
+- Candidate YAML, SQLite databases, generated resumes, application packages, browser state, and
+  `.env` files stay local and are ignored by Git.
+- Runtime model inference is local through Ollama; there is no cloud-LLM fallback or telemetry.
+- Candidate claims must reference structured provenance. Unsupported claims fail verification.
+- Browser automation fills only ordinary recognized fields in a visible session. It does not submit,
+  solve CAPTCHAs, evade access controls, or handle credentials.
+- Committed profile templates are blank, and all test candidate data is explicitly fictional.
 
-| Variable | Default |
-|---|---|
-| `JOBAGENT_OLLAMA_URL` | `http://127.0.0.1:11434` |
-| `JOBAGENT_OLLAMA_MODEL` | `qwen3:14b` |
-| `JOBAGENT_DATABASE_PATH` | `data/local_job_agent.db` |
-| `JOBAGENT_PROFILE_DIR` | `profile` |
-| `JOBAGENT_HTTP_TIMEOUT_SECONDS` | `30` |
+See [Security](docs/SECURITY.md), [Architecture](docs/ARCHITECTURE.md), and
+[Data model](docs/DATA_MODEL.md) for the detailed boundaries.
 
-Run `jobagent doctor` to check the local environment without changing it.
+## Stack
 
-Create the private profile files from committed placeholder templates, then validate them:
+Python 3.12, Pydantic, SQLAlchemy, SQLite, Typer, HTTPX, Beautiful Soup, Ollama, Playwright,
+ReportLab, pypdf, PyYAML, pytest, Ruff, and mypy.
+
+## Local setup
+
+Prerequisites:
+
+- Python 3.12+
+- [`uv`](https://docs.astral.sh/uv/)
+- [Ollama](https://ollama.com/) for semantic ranking
+- Chromium installed through Playwright for browser assistance
+
+```powershell
+git clone https://github.com/rohit16111999/LocalJobAgent.git
+cd LocalJobAgent
+uv sync --extra dev --extra browser
+uv run playwright install chromium
+ollama pull qwen3:14b
+uv run jobagent doctor
+```
+
+Create private profile files from the committed blank templates, then validate them:
 
 ```powershell
 uv run jobagent setup
 uv run jobagent profile validate
 ```
 
-`setup` never overwrites an existing profile file. The production YAML files are ignored by Git.
+`setup` never overwrites an existing file. Production profile files under `profile/` remain ignored.
+Configuration is optional; copy `.env.example` to `.env` only when overriding defaults.
 
-## Core workflow
+## Example CLI workflow
 
-1. Edit and validate the local files created under `profile/`.
-2. Ingest a public ATS board using its URL identifier:
+Ingest one or more public ATS boards:
 
 ```powershell
 uv run jobagent search greenhouse <board-token>
@@ -62,39 +99,55 @@ uv run jobagent search lever <company-token>
 uv run jobagent search ashby <board-token>
 ```
 
-3. Inspect, rank, and prepare a stored job:
+Inspect and rank a stored job, then prepare a truthful local package:
 
 ```powershell
-uv run jobagent inspect <job-id>
-uv run jobagent rank <job-id>
-uv run jobagent prepare <job-id>
+uv run jobagent inspect 1
+uv run jobagent rank 1
+uv run jobagent prepare 1
 ```
 
-Ranking uses the configured local Ollama model. `--no-llm` provides an explicit deterministic fallback
-for offline testing. `prepare` creates an ignored application directory containing the normalized job,
-fit result, ATS-readable PDF/Markdown resume, reusable answers, provenance, and review gate.
+For deterministic offline ranking, use `uv run jobagent rank 1 --no-llm`.
 
-4. Install the optional browser capability when ready:
+Open a visible browser for assisted filling and record lifecycle changes:
 
 ```powershell
-uv sync --extra dev --extra browser
-uv run playwright install chromium
-uv run jobagent apply <job-id> --package <application-directory>
+uv run jobagent apply 1 --package applications/<prepared-package>
+uv run jobagent track 1 READY
+uv run jobagent track
 ```
 
-The browser is visible, fills only ordinary known fields, and never clicks Submit. Review and submit
-manually. Track lifecycle changes with `jobagent track <job-id> <status>`; run `jobagent track` to list.
+The `apply` command never submits the form. Review and submit manually.
 
-## Privacy and safety
+## Testing
 
-Production profile files, databases, generated applications, and browser state are ignored
-by Git. Do not place real candidate data in tests. See [docs/SECURITY.md](docs/SECURITY.md).
+Default tests use fictional fixtures and do not require network access, Ollama, or browser binaries:
+
+```powershell
+uv run pytest
+uv run ruff check .
+uv run mypy src
+```
+
+Live Ollama and Chromium smoke tests are opt-in:
+
+```powershell
+$env:JOBAGENT_RUN_LIVE_TESTS = "1"
+uv run pytest tests/integration/test_live_runtime.py -q
+```
+
+## Status and limitations
+
+Core v1 is implemented and locally verified with `qwen3:14b` and Playwright Chromium. Public ATS
+endpoints can change or deny automated access; failures are surfaced without bypass attempts. Resume
+and application output still requires human review. LocalJobAgent does not submit applications,
+operate around CAPTCHAs, provide a hosted dashboard, or synchronize candidate data to cloud services.
+
+See [STATUS.md](STATUS.md) for the current verification record.
 
 ## Inspiration and independence
 
 The workflow design was informed by
-[MadsLorentzen/ai-job-search](https://github.com/MadsLorentzen/ai-job-search), particularly
-its staged drafter/reviewer flow, job-source extension pattern, truthful tailoring rules,
-and PDF verification loop. LocalJobAgent is an independent implementation with a typed
-domain model, SQLite persistence, deterministic ranking gates, and local Ollama inference.
-No source code from the reference project is included.
+[MadsLorentzen/ai-job-search](https://github.com/MadsLorentzen/ai-job-search), including its staged
+review flow and truthful tailoring principles. LocalJobAgent is an independent implementation; no
+source code from that project is included.
