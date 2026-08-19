@@ -26,16 +26,28 @@ class ExperienceDecision(StrEnum):
     REVIEW = "REVIEW"
 
 
+class ExperienceAssessment(BaseModel):
+    total_verified_experience_years: float
+    professional_experience_years: float
+    relevant_professional_experience_years: float
+    job_required_experience_years: float | None = None
+    experience_requirement_type: ExperienceRequirementType = ExperienceRequirementType.NONE
+    experience_gap_years: float = 0
+    experience_decision: ExperienceDecision = ExperienceDecision.REVIEW
+
+
 class EligibilityDecision(BaseModel):
     eligible: bool
     role_relevance: int = Field(ge=0, le=100)
     reason_codes: list[str] = Field(default_factory=list)
     reasons: list[str] = Field(default_factory=list)
-    candidate_experience_years: float
+    total_verified_experience_years: float | None = None
+    professional_experience_years: float | None = None
+    relevant_professional_experience_years: float | None = None
     job_required_experience_years: float | None = None
-    experience_requirement_type: ExperienceRequirementType
+    experience_requirement_type: ExperienceRequirementType = ExperienceRequirementType.NONE
     experience_gap_years: float = 0
-    experience_decision: ExperienceDecision
+    experience_decision: ExperienceDecision = ExperienceDecision.REVIEW
 
 
 class JobEvaluation(BaseModel):

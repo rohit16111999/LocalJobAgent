@@ -2,6 +2,7 @@ experience:
   - id: example_labs
     employer: Example Labs
     title: Software Engineer
+    employment_type: full_time
     location: Example City, CA
     start_date: 2022-02-01
     end_date: null
@@ -17,6 +18,7 @@ experience:
   - id: sample_systems
     employer: Sample Systems
     title: Junior Developer
+    employment_type: full_time
     location: Example City, CA
     start_date: 2020-06-01
     end_date: 2022-01-15

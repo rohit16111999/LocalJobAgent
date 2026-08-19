@@ -66,6 +66,7 @@ class ExperienceRecord(StrictModel):
     id: RecordId
     employer: NonEmptyStr
     title: NonEmptyStr
+    employment_type: Literal["full_time", "part_time", "contract", "internship"]
     location: str | None = None
     start_date: date
     end_date: date | None = None

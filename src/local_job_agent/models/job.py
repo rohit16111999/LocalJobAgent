@@ -89,7 +89,9 @@ class FitResult(BaseModel):
     model: str
     sponsorship_status: str | None = None
     sponsorship_reason: str | None = None
-    candidate_experience_years: float | None = None
+    total_verified_experience_years: float | None = None
+    professional_experience_years: float | None = None
+    relevant_professional_experience_years: float | None = None
     job_required_experience_years: float | None = None
     experience_requirement_type: str | None = None
     experience_gap_years: float | None = None

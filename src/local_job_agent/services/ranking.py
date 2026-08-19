@@ -120,9 +120,11 @@ def rank_job(
         + location * 0.10
         + authorization * 0.10
     )
-    candidate_years, required_years, requirement_type, gap_years, experience_decision = (
-        assess_experience(job, profile)
-    )
+    experience = assess_experience(job, profile)
+    required_years = experience.job_required_experience_years
+    requirement_type = experience.experience_requirement_type
+    gap_years = experience.experience_gap_years
+    experience_decision = experience.experience_decision
     gaps = list(semantic.gaps)
     if gap_years:
         gaps.append(
@@ -170,7 +172,9 @@ def rank_job(
         model=model,
         sponsorship_status=sponsorship.status.value if sponsorship else None,
         sponsorship_reason=sponsorship.reason if sponsorship else None,
-        candidate_experience_years=candidate_years,
+        total_verified_experience_years=experience.total_verified_experience_years,
+        professional_experience_years=experience.professional_experience_years,
+        relevant_professional_experience_years=(experience.relevant_professional_experience_years),
         job_required_experience_years=required_years,
         experience_requirement_type=requirement_type.value,
         experience_gap_years=gap_years,

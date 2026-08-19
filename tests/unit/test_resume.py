@@ -120,6 +120,7 @@ def _full_density_profile():  # type: ignore[no-untyped-def]
             id=record_id,
             employer=employer,
             title="Fictional Software Engineer",
+            employment_type="full_time",
             location="Example City, CA",
             start_date=date(2021, 1, 1),
             end_date=date(2023, 5, 1),
@@ -288,6 +289,7 @@ def _experience(employer: str, record_id: str, count: int) -> ExperienceRecord:
         id=record_id,
         employer=employer,
         title="Fictional Engineer",
+        employment_type="full_time",
         location="Example City, CA",
         start_date=date(2020, 1, 1),
         bullets=[
@@ -303,6 +305,7 @@ def _tcs_experience() -> ExperienceRecord:
         id="tcs",
         employer="Tata Consultancy Services",
         title="Fictional Engineer",
+        employment_type="full_time",
         location="Example City, CA",
         start_date=date(2020, 1, 1),
         bullets=[

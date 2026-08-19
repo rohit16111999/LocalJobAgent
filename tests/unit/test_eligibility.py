@@ -5,7 +5,11 @@ import pytest
 
 from local_job_agent.models.job import JobSource, NormalizedJob, SemanticScore, WorkplaceType
 from local_job_agent.models.workflow import ExperienceDecision, ExperienceRequirementType
-from local_job_agent.services.eligibility import assess_experience, role_eligibility
+from local_job_agent.services.eligibility import (
+    assess_experience,
+    experience_years,
+    role_eligibility,
+)
 from local_job_agent.services.profile import load_profile
 from local_job_agent.services.ranking import rank_job
 
@@ -98,11 +102,9 @@ def test_two_years_vs_required_four_years_skips() -> None:
         _job("Software Engineer", "Required Skills\n4+ years of software experience."),
         _profile_with_years(2),
     )
-    assert result[2:] == (
-        ExperienceRequirementType.REQUIRED,
-        2.0,
-        ExperienceDecision.SKIP,
-    )
+    assert result.experience_requirement_type is ExperienceRequirementType.REQUIRED
+    assert result.experience_gap_years == 2
+    assert result.experience_decision is ExperienceDecision.SKIP
 
 
 def test_two_years_vs_preferred_four_years_is_penalized_not_rejected() -> None:
@@ -134,3 +136,67 @@ def test_three_years_vs_required_four_years_is_reach_apply() -> None:
     )
     assert score.recommendation == "REACH APPLY"
     assert score.overall <= 79
+
+
+def test_internships_are_separate_from_full_time_professional_experience() -> None:
+    profile = _profile_with_years(1)
+    full_time = profile.experience[0]
+    internship = full_time.model_copy(
+        update={
+            "id": "fictional_internship",
+            "title": "Software Engineering Intern",
+            "employment_type": "internship",
+            "start_date": date(2024, 1, 1),
+            "end_date": date(2024, 12, 1),
+        }
+    )
+    total, professional, relevant = experience_years(
+        profile.model_copy(update={"experience": [internship, full_time]}),
+        "professional software engineering experience",
+        date(2026, 1, 1),
+    )
+    assert total == 2
+    assert professional == 1
+    assert relevant == 1
+
+
+def test_overlapping_full_time_records_are_not_double_counted() -> None:
+    profile = _profile_with_years(1)
+    first = profile.experience[0]
+    overlap = first.model_copy(
+        update={
+            "id": "overlapping_role",
+            "start_date": date(2025, 6, 1),
+            "end_date": date(2025, 12, 1),
+        }
+    )
+    _, professional, _ = experience_years(
+        profile.model_copy(update={"experience": [first, overlap]}),
+        today=date(2026, 1, 1),
+    )
+    assert professional == 1
+
+
+def test_scoped_requirement_uses_only_relevant_professional_experience() -> None:
+    profile = _profile_with_years(1)
+    relevant = profile.experience[0].model_copy(update={"title": "Machine Learning Engineer"})
+    unrelated = relevant.model_copy(
+        update={
+            "id": "unrelated_full_time",
+            "title": "Retail Associate",
+            "start_date": date(2024, 1, 1),
+            "end_date": date(2024, 12, 1),
+            "bullets": [],
+            "technologies": [],
+        }
+    )
+    profile = profile.model_copy(update={"experience": [unrelated, relevant]})
+    assessment = assess_experience(
+        _job("ML Engineer", "Minimum 2 years of professional ML engineering experience."),
+        profile,
+        today=date(2026, 1, 1),
+    )
+    assert assessment.total_verified_experience_years == 2
+    assert assessment.professional_experience_years == 2
+    assert assessment.relevant_professional_experience_years == 1
+    assert assessment.experience_gap_years == 1

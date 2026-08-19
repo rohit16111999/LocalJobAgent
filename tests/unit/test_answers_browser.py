@@ -79,6 +79,20 @@ def test_experience_question_is_answered_from_verified_dates() -> None:
     assert answer.value == "No"
     assert _matching_option("3.33", ["1-2 years", "3-5 years", "6-8 years"]) == "3-5 years"
 
+    internship_only = profile.model_copy(
+        update={
+            "experience": [
+                record.model_copy(update={"employment_type": "internship"})
+                for record in profile.experience
+            ]
+        }
+    )
+    scoped = answer_question(
+        "Do you have 4+ years of professional software engineering experience?",
+        internship_only,
+    )
+    assert scoped.value == "No"
+
 
 def test_qualitative_and_unsafe_fields_require_human_review() -> None:
     profile = load_profile(PROFILE)

@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from local_job_agent.llm.client import OllamaClient
 from local_job_agent.models.candidate import CandidateProfile
 from local_job_agent.models.job import NormalizedJob
-from local_job_agent.services.eligibility import candidate_experience_years
+from local_job_agent.services.eligibility import assess_experience_question
 
 
 class AnswerCategory(StrEnum):
@@ -167,7 +167,8 @@ def answer_question(question: str, profile: CandidateProfile) -> GroundedAnswer:
     experience_match = re.search(r"\b(\d{1,2})\s*(?:plus|\+)?\s*years?\b", normalized)
     if experience_match and re.search(r"\b(?:do you have|have you|experience)\b", normalized):
         required = float(experience_match.group(1))
-        years = candidate_experience_years(profile)
+        experience = assess_experience_question(question, profile)
+        years = experience.relevant_professional_experience_years
         return GroundedAnswer(
             category=AnswerCategory.DETERMINISTIC,
             value="Yes" if years >= required else "No",
@@ -182,7 +183,8 @@ def answer_question(question: str, profile: CandidateProfile) -> GroundedAnswer:
             reason=f"Compared {years:.2f} verified non-overlapping years with {required:.0f}",
         )
     if "how many years" in normalized and "experience" in normalized:
-        years = candidate_experience_years(profile)
+        experience = assess_experience_question(question, profile)
+        years = experience.relevant_professional_experience_years
         return GroundedAnswer(
             category=AnswerCategory.DETERMINISTIC,
             value=f"{years:.2f}",
