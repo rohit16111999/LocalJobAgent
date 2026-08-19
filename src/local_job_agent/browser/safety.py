@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from enum import StrEnum
 from pathlib import Path
+from typing import TYPE_CHECKING
+from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 from pydantic import BaseModel, Field
@@ -14,6 +16,9 @@ from local_job_agent.models.job import NormalizedJob
 from local_job_agent.models.sponsorship import SponsorshipStatus
 from local_job_agent.services.answers import answer_catalog
 from local_job_agent.services.sponsorship import explicit_sponsorship_language
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Locator, Page
 
 
 class BrowserUnavailable(RuntimeError):
@@ -32,6 +37,7 @@ class BrowserResult(BaseModel):
     captcha_detected: bool = False
     sponsorship_conflict: bool = False
     submission_attempted: bool = False
+    reason: str | None = None
 
 
 _SAFE_FIELD_MARKERS = {
@@ -86,6 +92,60 @@ def analyze_form_html(html: str) -> BrowserResult:
     )
 
 
+def _open_ashby_application(page: Page) -> str | None:
+    application_controls = (
+        page.get_by_role("tab", name=re.compile(r"^Application$", re.I)),
+        page.get_by_role("button", name=re.compile(r"^Application$", re.I)),
+        page.get_by_role("link", name=re.compile(r"^Application$", re.I)),
+    )
+    for control in application_controls:
+        try:
+            candidate = control.first
+            candidate.wait_for(state="visible", timeout=5_000)
+            candidate.click()
+            break
+        except Exception:
+            continue
+    else:
+        return "Ashby Application tab was not available"
+    try:
+        page.get_by_label("Full Name", exact=True).wait_for(state="visible", timeout=15_000)
+        page.get_by_label("Email", exact=True).wait_for(state="visible", timeout=15_000)
+    except Exception:
+        return "Ashby Application form was not available after opening the Application tab"
+    return None
+
+
+def _first_visible(*locators: Locator) -> Locator | None:
+    for locator in locators:
+        candidate = locator.first
+        if candidate.count() and candidate.is_visible():
+            return candidate
+    return None
+
+
+def _first_existing(*locators: Locator) -> Locator | None:
+    for locator in locators:
+        candidate = locator.first
+        if candidate.count():
+            return candidate
+    return None
+
+
+def _fill_text_field(page: Page, label: str, fallback: str, value: str) -> bool:
+    locator = _first_visible(
+        page.get_by_label(label, exact=True),
+        page.locator(
+            f'input[name*="{fallback}" i], input[id*="{fallback}" i], '
+            f'textarea[name*="{fallback}" i]'
+        ),
+    )
+    if locator is None:
+        return False
+    locator.fill(value)
+    return True
+
+
 def assist_application(
     job: NormalizedJob,
     profile: CandidateProfile,
@@ -105,37 +165,71 @@ def assist_application(
         browser = playwright.chromium.launch(headless=headless)
         page = browser.new_page()
         page.goto(str(job.canonical_url), wait_until="domcontentloaded")
+        if urlparse(str(job.canonical_url)).hostname == "jobs.ashbyhq.com":
+            navigation_error = _open_ashby_application(page)
+            if navigation_error:
+                browser.close()
+                return BrowserResult(
+                    disposition=BrowserDisposition.BLOCKED,
+                    reason=navigation_error,
+                )
         analysis = analyze_form_html(page.content())
-        if analysis.disposition is BrowserDisposition.BLOCKED:
+        visible_captcha = bool(
+            page.locator(
+                'iframe[src*="captcha" i]:visible, '
+                '[class*="captcha" i]:visible, [id*="captcha" i]:visible'
+            ).count()
+        )
+        if analysis.captcha_detected and not visible_captcha:
+            analysis = analysis.model_copy(
+                update={
+                    "captcha_detected": False,
+                    "disposition": (
+                        BrowserDisposition.BLOCKED
+                        if analysis.sponsorship_conflict
+                        else BrowserDisposition.READY_FOR_REVIEW
+                    ),
+                }
+            )
+        elif visible_captcha:
+            analysis = analysis.model_copy(
+                update={
+                    "captcha_detected": True,
+                    "disposition": BrowserDisposition.BLOCKED,
+                    "reason": "Visible CAPTCHA requires human review",
+                }
+            )
+        if analysis.sponsorship_conflict or visible_captcha:
             browser.close()
             return analysis
 
         catalog = answer_catalog(profile)
-        safe_fields = {
-            "name": catalog.get("name"),
-            "email": catalog.get("email"),
-            "phone": catalog.get("phone"),
-            "city": catalog.get("city"),
-            "linkedin": catalog.get("linkedin"),
-            "github": catalog.get("github"),
-        }
+        safe_fields = (
+            ("name", "Full Name", "name", catalog.get("name")),
+            ("email", "Email", "email", catalog.get("email")),
+            ("phone", "Phone Number", "phone", catalog.get("phone")),
+            ("city", "Location", "city", catalog.get("city")),
+            ("linkedin", "Linkedin Profile URL", "linkedin", catalog.get("linkedin")),
+            ("github", "Github Profile URL", "github", catalog.get("github")),
+        )
         filled: list[str] = []
-        for field, answer in safe_fields.items():
+        for field, label, fallback, answer in safe_fields:
             if answer is None or answer.value is None:
                 continue
-            locator = page.locator(
-                f'input[name*="{field}" i], input[id*="{field}" i], textarea[name*="{field}" i]'
-            ).first
-            if locator.count() and locator.is_visible():
-                locator.fill(answer.value)
+            if _fill_text_field(page, label, fallback, answer.value):
                 filled.append(field)
 
         resume = package / "resume.pdf"
         if resume.is_file():
-            upload = page.locator(
-                'input[type="file"][name*="resume" i], input[type="file"][aria-label*="resume" i]'
-            ).first
-            if upload.count():
+            upload = _first_existing(
+                page.get_by_label("Resume", exact=True),
+                page.locator(
+                    'input[type="file"][name*="resume" i], '
+                    'input[type="file"][id*="resume" i], '
+                    'input[type="file"][aria-label*="resume" i]'
+                ),
+            )
+            if upload is not None:
                 upload.set_input_files(str(resume))
                 filled.append("resume")
         cover_letter = package / "cover_letter.md"

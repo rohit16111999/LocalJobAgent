@@ -540,7 +540,8 @@ def review(job_id: Annotated[int | None, typer.Argument()] = None) -> None:
         items = [item for item in items if item.job_id == job_id]
     for item in items:
         typer.echo(
-            f"{item.application_id}\t{item.company}\t{item.role}\t"
+            f"application_id={item.application_id}\tjob_id={item.job_id}\t"
+            f"{item.company}\t{item.role}\t"
             f"{item.sponsorship_status}\t{item.fit_score if item.fit_score is not None else '-'}\t"
             f"{item.reason}\t{item.package_path or '-'}\t{item.application_url}"
         )

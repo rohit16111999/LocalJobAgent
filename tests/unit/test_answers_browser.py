@@ -1,6 +1,11 @@
 from pathlib import Path
+from unittest.mock import Mock
 
-from local_job_agent.browser.safety import BrowserDisposition, analyze_form_html
+from local_job_agent.browser.safety import (
+    BrowserDisposition,
+    _open_ashby_application,
+    analyze_form_html,
+)
 from local_job_agent.services.answers import AnswerCategory, answer_question
 from local_job_agent.services.profile import load_profile
 
@@ -36,3 +41,22 @@ def test_form_classifier_never_exposes_a_submit_path() -> None:
     conflict = analyze_form_html("<p>No visa sponsorship is available for this role.</p>")
     assert conflict.sponsorship_conflict
     assert conflict.disposition is BrowserDisposition.BLOCKED
+
+
+def test_ashby_application_tab_opens_and_form_is_verified() -> None:
+    page = Mock()
+    tab = Mock()
+    page.get_by_role.return_value.first = tab
+
+    assert _open_ashby_application(page) is None
+    tab.click.assert_called_once_with()
+    assert page.get_by_label.call_count == 2
+
+
+def test_ashby_navigation_blocks_when_no_application_control_exists() -> None:
+    page = Mock()
+    page.get_by_role.return_value.first.wait_for.side_effect = RuntimeError
+
+    reason = _open_ashby_application(page)
+
+    assert reason == "Ashby Application tab was not available"
