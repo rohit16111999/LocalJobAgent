@@ -12,7 +12,10 @@ from local_job_agent import __version__
 from local_job_agent.browser.safety import (
     BrowserDisposition,
     BrowserUnavailable,
+    SubmitMode,
+    application_status_for_result,
     assist_application,
+    write_submission_audit,
 )
 from local_job_agent.config import Settings
 from local_job_agent.database.repository import Repository
@@ -21,7 +24,7 @@ from local_job_agent.llm.client import OllamaClient, OllamaError
 from local_job_agent.models.candidate import CandidateProfile
 from local_job_agent.models.job import ApplicationStatus, JobSource, NormalizedJob
 from local_job_agent.models.sponsorship import SponsorshipDecision
-from local_job_agent.models.workflow import AutopilotResult, ExperienceDecision, JobEvaluation
+from local_job_agent.models.workflow import AutopilotResult, JobEvaluation
 from local_job_agent.services.application import build_resume_content, prepare_application
 from local_job_agent.services.autopilot import run_autopilot
 from local_job_agent.services.companies import CompanyRegistry, discover_companies
@@ -136,8 +139,6 @@ def _pilot_one(
             profile,
             job_age_cutoff_days=settings.job_age_cutoff_days,
         )
-        if eligibility.experience_decision is not ExperienceDecision.MEETS:
-            continue
         attempted += 1
         sponsorship = _gate_job(settings, job, profile)
         score = repository.latest_score(candidate.job_id)
@@ -145,39 +146,81 @@ def _pilot_one(
             continue
         label = "PILOT_BELOW_NORMAL_THRESHOLD" if candidate.fit_score < 70 else "PILOT"
         typer.echo(
-            f"{label} | {candidate.company} | {candidate.title} | "
-            f"{candidate.sponsorship_status} | {candidate.fit_score} | {candidate.recommendation}"
+            f"COMPANY: {candidate.company}\nROLE: {candidate.title}\n"
+            f"ROLE FAMILY: {eligibility.role_family.value if eligibility.role_family else '-'}\n"
+            f"JOB ID: {candidate.job_id}\nATS: {job.source.value}\nURL: {job.canonical_url}\n"
+            f"ROLE RELEVANCE: {eligibility.role_relevance}\n"
+            f"SPONSORSHIP: {candidate.sponsorship_status}\n"
+            f"REQUIRED EXPERIENCE: {eligibility.job_required_experience_years or '-'}\n"
+            f"RELEVANT PROFESSIONAL EXPERIENCE: "
+            f"{eligibility.relevant_professional_experience_years}\n"
+            f"EXPERIENCE DECISION: {eligibility.experience_decision.value}\n"
+            f"FIT SCORE: {candidate.fit_score}\nRECOMMENDATION: {candidate.recommendation}"
         )
         package = prepare_application(Path("applications"), job, profile, score)
         if should_generate_cover_letter(job, settings.cover_letter_behavior, score.overall):
             generate_cover_letter(package, job, profile, build_resume_content(profile, job))
         try:
-            browser = assist_application(job, profile, package, wait_for_review=False)
+            browser = assist_application(
+                job, profile, package, wait_for_review=False,
+            submit_mode=SubmitMode.CONFIRM_ONCE,
+            prior_company_statuses=repository.application_statuses_for_company(job.company),
+            )
         except Exception:
             repository.transition(candidate.job_id, ApplicationStatus.BLOCKED, str(package))
             continue
         if browser.disposition is BrowserDisposition.BLOCKED:
             repository.transition(candidate.job_id, ApplicationStatus.BLOCKED, str(package))
             continue
+        status = application_status_for_result(browser)
+        write_submission_audit(
+            package, job, browser, SubmitMode.CONFIRM_ONCE, score=candidate.fit_score,
+            role_family=eligibility.role_family.value if eligibility.role_family else None,
+            sponsorship_status=sponsorship.status.value,
+            experience_decision=eligibility.experience_decision.value,
+        )
         evaluation = JobEvaluation(
             job_id=candidate.job_id,
             sponsorship=sponsorship,
             eligibility=eligibility,
             fit_score=candidate.fit_score,
-            outcome=ApplicationStatus.READY_FOR_REVIEW.value,
-            reason=f"{label}: prepared and safely browser-assisted; submission required manually",
+            outcome=status.value,
+            reason=browser.reason or f"{label}: browser-assisted application",
             package_path=str(package),
         )
         repository.save_evaluation(evaluation)
-        repository.transition(
-            candidate.job_id,
-            ApplicationStatus.READY_FOR_REVIEW,
-            str(package),
-        )
-        typer.echo(f"PILOT READY_FOR_REVIEW | job {candidate.job_id} | {package}")
+        repository.transition(candidate.job_id, status, str(package))
+        typer.echo(f"PILOT {status.value} | job {candidate.job_id} | {package}")
         return
     typer.echo("PILOT BLOCKED | no candidate reached READY_FOR_REVIEW", err=True)
     raise typer.Exit(code=2)
+
+
+def _auto_submit_prepared(
+    settings: Settings, repository: Repository, result: AutopilotResult
+) -> None:
+    profile = load_profile(settings.profile_dir)
+    for evaluation in result.evaluations:
+        if not evaluation.package_path or evaluation.fit_score is None:
+            continue
+        job = _required_job(repository, evaluation.job_id)
+        if repository.has_terminal_application(evaluation.job_id):
+            continue
+        package = Path(evaluation.package_path)
+        browser = assist_application(
+            job,
+            profile,
+            package,
+            wait_for_review=False,
+            client=OllamaClient(str(settings.ollama_url), settings.ollama_model, timeout=180),
+            submit_mode=SubmitMode.AUTO,
+            auto_submit_enabled=settings.auto_submit_enabled,
+            explicit_auto_flag=True,
+            prior_company_statuses=repository.application_statuses_for_company(job.company),
+        )
+        status = application_status_for_result(browser)
+        write_submission_audit(package, job, browser, SubmitMode.AUTO, score=evaluation.fit_score)
+        repository.transition(job.id or evaluation.job_id, status, str(package))
 
 
 def version_callback(value: bool) -> None:
@@ -454,18 +497,40 @@ def prepare(job_id: int) -> None:
 
 @app.command("apply")
 def apply(
-    job_id: int, package: Annotated[Path, typer.Option(help="Prepared application directory")]
+    job_id: int,
+    package: Annotated[Path, typer.Option(help="Prepared application directory")],
+    submit_mode: Annotated[SubmitMode, typer.Option(help="REVIEW or CONFIRM_ONCE.")] = (
+        SubmitMode.REVIEW
+    ),
 ) -> None:
-    """Open and safely fill a visible application form; never submit."""
+    """Open and safely fill a visible application form with an explicit submit mode."""
 
     settings = Settings()
     repository = _repository(settings)
     job = _required_job(repository, job_id)
+    if submit_mode is not SubmitMode.REVIEW and repository.has_terminal_application(job_id):
+        typer.echo("FAIL  Apply  job already has a submitted/terminal application", err=True)
+        raise typer.Exit(code=2)
     try:
         profile = load_profile(settings.profile_dir)
         _gate_job(settings, job, profile)
         client = OllamaClient(str(settings.ollama_url), settings.ollama_model, timeout=180)
-        assist_application(job, profile, package, client=client)
+        result = assist_application(
+            job, profile, package, client=client, submit_mode=submit_mode,
+            auto_submit_enabled=settings.auto_submit_enabled,
+            prior_company_statuses=repository.application_statuses_for_company(job.company),
+        )
+        score = repository.latest_score(job_id)
+        eligibility = role_eligibility(job, profile)
+        sponsorship = _sponsorship_index(settings).decide(job)
+        write_submission_audit(
+            package, job, result, submit_mode, score=score.overall if score else None,
+            role_family=eligibility.role_family.value if eligibility.role_family else None,
+            sponsorship_status=sponsorship.status.value,
+            experience_decision=eligibility.experience_decision.value,
+        )
+        status = application_status_for_result(result)
+        repository.transition(job_id, status, str(package))
     except (ProfileLoadError, BrowserUnavailable) as error:
         typer.echo(f"FAIL  Apply  {error}", err=True)
         raise typer.Exit(code=1) from error
@@ -488,11 +553,20 @@ def autopilot(
         bool,
         typer.Option(help="Prepare and browser-assist one real job; never submit."),
     ] = False,
+    reconsider_skipped: Annotated[
+        bool, typer.Option("--reconsider-skipped", help="Re-evaluate historical SKIPPED jobs.")
+    ] = False,
+    auto_submit: Annotated[
+        bool, typer.Option("--auto-submit", help="Submit only when config also enables AUTO.")
+    ] = False,
 ) -> None:
     """Run conservative discovery, gating, ranking, preparation, and review routing."""
 
     del no_submit
     settings = Settings()
+    if auto_submit and not settings.auto_submit_enabled:
+        typer.echo("FAIL  AUTO requires JOBAGENT_AUTO_SUBMIT_ENABLED=true", err=True)
+        raise typer.Exit(code=2)
     repository = _repository(settings)
     index = _sponsorship_index(settings)
     if index.is_stale(settings.sponsorship_cache_max_age_days):
@@ -505,6 +579,7 @@ def autopilot(
             limit=limit,
             no_llm=no_llm,
             retry_blocked=pilot_one,
+            reconsider_skipped=reconsider_skipped,
         )
     except (ProfileLoadError, OllamaError, SourceError, ValueError) as error:
         typer.echo(f"FAIL  Autopilot  {error}", err=True)
@@ -512,6 +587,9 @@ def autopilot(
     _print_autopilot_result(result)
     if pilot_one:
         _pilot_one(settings, repository, result)
+        return
+    if auto_submit:
+        _auto_submit_prepared(settings, repository, result)
         return
     review_evaluations = [
         evaluation

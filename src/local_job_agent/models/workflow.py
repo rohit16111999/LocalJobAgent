@@ -26,6 +26,20 @@ class ExperienceDecision(StrEnum):
     REVIEW = "REVIEW"
 
 
+class RoleFamily(StrEnum):
+    AI = "AI"
+    FORWARD_DEPLOYED = "FORWARD_DEPLOYED"
+    ML = "ML"
+    SOFTWARE = "SOFTWARE"
+    CLOUD_PLATFORM = "CLOUD_PLATFORM"
+    DATA_ENGINEERING = "DATA_ENGINEERING"
+    ANALYTICS = "ANALYTICS"
+    BUSINESS_SYSTEMS = "BUSINESS_SYSTEMS"
+    FINANCE_TECHNICAL = "FINANCE_TECHNICAL"
+    SOLUTIONS_IMPLEMENTATION = "SOLUTIONS_IMPLEMENTATION"
+    OTHER_TECHNICAL = "OTHER_TECHNICAL"
+
+
 class ExperienceAssessment(BaseModel):
     total_verified_experience_years: float
     professional_experience_years: float
@@ -48,6 +62,8 @@ class EligibilityDecision(BaseModel):
     experience_requirement_type: ExperienceRequirementType = ExperienceRequirementType.NONE
     experience_gap_years: float = 0
     experience_decision: ExperienceDecision = ExperienceDecision.REVIEW
+    role_family: RoleFamily | None = None
+    role_match_tier: str = "CLEARLY_UNRELATED"
 
 
 class JobEvaluation(BaseModel):

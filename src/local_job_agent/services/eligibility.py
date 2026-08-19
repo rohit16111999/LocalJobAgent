@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import re
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime
 
 from local_job_agent.models.candidate import CandidateProfile, ExperienceRecord
-from local_job_agent.models.job import NormalizedJob, WorkplaceType
+from local_job_agent.models.job import NormalizedJob
 from local_job_agent.models.workflow import (
     EligibilityDecision,
     ExperienceAssessment,
     ExperienceDecision,
     ExperienceRequirementType,
+    RoleFamily,
 )
 
 _TARGET_TITLE = re.compile(
@@ -35,8 +36,9 @@ _TECHNICAL_DESCRIPTION = re.compile(
     re.IGNORECASE,
 )
 _UNRELATED_TITLE = re.compile(
-    r"\b(?:accountant|attorney|nurse|physician|sales representative|recruiter|designer|"
-    r"marketing|product manager|program manager|mechanical engineer|civil engineer)\b",
+    r"\b(?:accountant|bookkeeper|attorney|paralegal|nurse|physician|sales representative|"
+    r"recruiter|marketing specialist|graphic designer|mechanical engineer|civil engineer|"
+    r"chemist|teacher)\b",
     re.IGNORECASE,
 )
 _EXTREME_SENIORITY = re.compile(
@@ -71,6 +73,165 @@ def _title_is_targeted(job: NormalizedJob) -> bool:
         _TARGET_TITLE.search(job.title)
         or (_CONDITIONAL_TITLE.search(job.title) and _TECHNICAL_DESCRIPTION.search(job.description))
     )
+
+
+_JD_EVIDENCE: dict[str, int] = {
+    "python": 3,
+    "sql": 3,
+    "fastapi": 3,
+    "api": 2,
+    "backend": 2,
+    "distributed systems": 3,
+    "aws": 2,
+    "cloud": 2,
+    "docker": 2,
+    "kubernetes": 2,
+    "terraform": 2,
+    "snowflake": 2,
+    "databricks": 2,
+    "spark": 2,
+    "kafka": 2,
+    "etl": 2,
+    "data pipeline": 2,
+    "machine learning": 3,
+    "pytorch": 3,
+    "model serving": 3,
+    "inference": 2,
+    "llm": 3,
+    "generative ai": 3,
+    "rag": 3,
+    "embedding": 2,
+    "vector search": 2,
+    "ai agent": 3,
+    "typescript": 2,
+    "javascript": 2,
+    "technical integration": 2,
+    "customer deployment": 2,
+    "analytics": 2,
+    "business intelligence": 2,
+    "automation": 2,
+}
+
+_FAMILY_PATTERNS: tuple[tuple[RoleFamily, re.Pattern[str]], ...] = (
+    (RoleFamily.FORWARD_DEPLOYED, re.compile(r"\bforward[- ]?deploy(?:ed|ment)\b", re.I)),
+    (
+        RoleFamily.AI,
+        re.compile(
+            r"\b(?:ai|artificial intelligence|generative ai|genai|llm|agentic ai)\b.*\b(?:engineer|developer)\b|\b(?:software|platform|infrastructure|integration|applications?|product|systems?|solutions?|backend) engineer\b.*\bai\b",  # noqa: E501
+            re.I,
+        ),
+    ),
+    (
+        RoleFamily.ML,
+        re.compile(
+            r"\b(?:machine learning|ml|mlops|inference|model serving|model infrastructure)\b.*\b(?:engineer|scientist|developer)\b|\bapplied scientist\b|\bresearch engineer\b",  # noqa: E501
+            re.I,
+        ),
+    ),
+    (
+        RoleFamily.DATA_ENGINEERING,
+        re.compile(
+            r"\b(?:data|etl|big data)\s+(?:platform |infrastructure |integration |pipeline |applications? |systems? |operations |reliability )?(?:engineer|developer)\b|\bcloud data engineer\b",  # noqa: E501
+            re.I,
+        ),
+    ),
+    (
+        RoleFamily.CLOUD_PLATFORM,
+        re.compile(
+            r"\b(?:cloud|platform|infrastructure|devops|site reliability|sre|production)\b.*\b(?:engineer|developer)\b|\b(?:aws engineer|developer platform engineer)\b",  # noqa: E501
+            re.I,
+        ),
+    ),
+    (
+        RoleFamily.SOFTWARE,
+        re.compile(
+            r"\b(?:software(?: development)? engineer|sde(?: i| ii)?|backend(?: software)? engineer|software backend engineer|backend developer|software developer|full[- ]?stack (?:engineer|developer)|product(?: software)? engineer|founding(?: software)? engineer|startup engineer|python (?:engineer|developer)|api engineer|applications? engineer|deployment engineer|distributed systems engineer|member of technical staff|mts)\b",  # noqa: E501
+            re.I,
+        ),
+    ),
+    (
+        RoleFamily.ANALYTICS,
+        re.compile(
+            r"\b(?:data|analytics|business data|product data|technical data) analyst\b|\b(?:bi|business intelligence|analytics|reporting) (?:engineer|developer)\b|\breporting analyst\b",  # noqa: E501
+            re.I,
+        ),
+    ),
+    (
+        RoleFamily.BUSINESS_SYSTEMS,
+        re.compile(
+            r"\b(?:business(?: systems)?|systems|technical|application|business technology|technology|it business|implementation|solutions|operations|technical operations|product|technical product) analyst\b",  # noqa: E501
+            re.I,
+        ),
+    ),
+    (
+        RoleFamily.FINANCE_TECHNICAL,
+        re.compile(
+            r"\b(?:finance|financial|fintech|revenue|risk) (?:data |systems? |technology |operations )?analyst\b",  # noqa: E501
+            re.I,
+        ),
+    ),
+    (
+        RoleFamily.SOLUTIONS_IMPLEMENTATION,
+        re.compile(
+            r"\b(?:technical )?(?:solutions?|implementation|integration|deployment) (?:engineer|consultant)\b|\b(?:customer|data|cloud|ai|ml) solutions? engineer\b|\bcustomer engineer\b",  # noqa: E501
+            re.I,
+        ),
+    ),
+)
+
+_CONDITIONAL_FAMILIES = {
+    RoleFamily.ANALYTICS,
+    RoleFamily.BUSINESS_SYSTEMS,
+    RoleFamily.FINANCE_TECHNICAL,
+    RoleFamily.SOLUTIONS_IMPLEMENTATION,
+}
+_PURE_FINANCE = re.compile(
+    r"\b(?:accounting|bookkeeping|tax|audit|investment banking|fp&a|cpa)\b", re.I
+)
+_CLEAR_NONTECH_TITLE = re.compile(
+    r"\b(?:account executive|account manager|sales|business development|marketing|"
+    r"communications|compensation|demand generation|customer success manager|"
+    r"strategic finance|product manager|product lead|talent|human resources)\b",
+    re.I,
+)
+
+
+def _jd_evidence_score(description: str) -> int:
+    lowered = description.casefold()
+    return sum(weight for phrase, weight in _JD_EVIDENCE.items() if phrase in lowered)
+
+
+def classify_role(job: NormalizedJob) -> tuple[RoleFamily | None, int, str]:
+    """Return a conservative family, relevance score, and tier."""
+
+    evidence = _jd_evidence_score(job.description)
+    family = next((item for item, pattern in _FAMILY_PATTERNS if pattern.search(job.title)), None)
+    if family is RoleFamily.FORWARD_DEPLOYED and not re.search(
+        r"\b(?:engineer|software|ai|ml|data|platform|product|solutions?|application|"
+        r"infrastructure|systems?|customer|technical)\b",
+        job.title,
+        re.I,
+    ):
+        family = None
+    if family in _CONDITIONAL_FAMILIES:
+        if family is RoleFamily.FINANCE_TECHNICAL and _PURE_FINANCE.search(job.description):
+            return None, 20, "CLEARLY_UNRELATED"
+        if evidence < 5:
+            return None, 35, "CLEARLY_UNRELATED"
+    if family:
+        score = 92 if family in {RoleFamily.AI, RoleFamily.FORWARD_DEPLOYED, RoleFamily.ML} else 85
+        return family, score, "DIRECT_MATCH"
+    if _UNRELATED_TITLE.search(job.title) or _CLEAR_NONTECH_TITLE.search(job.title):
+        return None, 20, "CLEARLY_UNRELATED"
+    if evidence >= 8:
+        return RoleFamily.OTHER_TECHNICAL, min(69, 50 + evidence), "JD_RESCUED"
+    return None, 35, "CLEARLY_UNRELATED"
+
+
+def legacy_role_survives(job: NormalizedJob) -> bool:
+    """Diagnostic-only representation of the pre-expansion role filter."""
+
+    return _title_is_targeted(job) and not bool(_UNRELATED_TITLE.search(job.title))
 
 
 def _experience_months(records: list[ExperienceRecord], current: date) -> set[tuple[int, int]]:
@@ -255,16 +416,9 @@ def role_eligibility(
         r"\b(?:manage|lead)\s+(?:a\s+)?(?:team|organization)|direct reports?\b", text, re.I
     ):
         reject("MANAGEMENT_REQUIRED", "Role requires people-management experience")
-    if _UNRELATED_TITLE.search(job.title):
-        reject("UNRELATED_ROLE", "Role title is outside the configured technical targets")
-    targeted_title = _title_is_targeted(job)
-    if not targeted_title:
-        reject("LOW_ROLE_RELEVANCE", "Role title does not match configured engineering targets")
-    if (
-        "intern" in job.title.casefold()
-        and "internship" not in profile.preferences.employment_types
-    ):
-        reject("INTERNSHIP_INELIGIBLE", "Internships are not enabled in candidate preferences")
+    role_family, relevance, tier = classify_role(job)
+    if tier == "CLEARLY_UNRELATED":
+        reject("CLEARLY_UNRELATED", "Role lacks a plausible technical/data match")
     experience = assess_experience(job, profile)
     if experience.experience_decision is ExperienceDecision.SKIP:
         reject(
@@ -282,30 +436,8 @@ def role_eligibility(
         )
     if _CLOSED.search(job.description):
         reject("CLOSED", "Posting text indicates the role is closed or filled")
-    if job.posted_at:
-        current = now or datetime.now(UTC).replace(tzinfo=None)
-        if current - job.posted_at > timedelta(days=job_age_cutoff_days):
-            reject("STALE", "Posting is older than the configured age cutoff")
-
-    preferred_locations = " ".join(profile.preferences.target_locations).casefold()
-    remote_allowed = "remote" in profile.preferences.workplace_types
-    location_ok = (
-        (job.workplace_type is WorkplaceType.REMOTE and remote_allowed)
-        or not job.location
-        or job.location.casefold() in preferred_locations
-        or bool(profile.preferences.willing_to_relocate)
-    )
-    if not location_ok:
-        reject("LOCATION_MISMATCH", "Location conflicts with configured preferences")
-
-    relevance = 90 if targeted_title else 30
-    lowered_title = job.title.casefold()
-    if any(token in lowered_title for token in ("ai", "machine learning", "forward deployed")):
-        relevance = 100
-    elif any(token in lowered_title for token in ("software", "backend", "founding")):
-        relevance = 90
-    elif any(token in lowered_title for token in ("data engineer", "data scientist", "platform")):
-        relevance = 72
+    # Active public ATS inventory is stronger evidence than publication age.
+    del job_age_cutoff_days, now
     if codes:
         relevance = min(relevance, 40)
     return EligibilityDecision(
@@ -320,4 +452,6 @@ def role_eligibility(
         experience_requirement_type=experience.experience_requirement_type,
         experience_gap_years=experience.experience_gap_years,
         experience_decision=experience.experience_decision,
+        role_family=role_family,
+        role_match_tier=tier,
     )

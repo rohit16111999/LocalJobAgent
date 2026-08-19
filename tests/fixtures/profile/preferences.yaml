@@ -11,3 +11,16 @@ preferences:
   minimum_base_salary_usd: 90000
   willing_to_relocate: false
   excluded_companies: []
+  availability:
+    status: immediately
+    earliest_start_date: null
+  company_history:
+    - company: Fictional Systems
+      previously_interviewed: false
+      previously_applied: false
+      previously_employed: false
+  demographic_preferences:
+    gender: decline_to_self_identify
+    race_ethnicity: Decline to self-identify
+    has_disability: null
+    protected_veteran: false

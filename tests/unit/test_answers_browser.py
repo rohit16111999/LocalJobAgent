@@ -3,11 +3,14 @@ from unittest.mock import Mock
 
 from local_job_agent.browser.safety import (
     BrowserDisposition,
+    SubmitMode,
     _matching_option,
     _open_ashby_application,
     analyze_form_html,
+    application_status_for_result,
+    submission_allowed,
 )
-from local_job_agent.models.job import JobSource, NormalizedJob
+from local_job_agent.models.job import ApplicationStatus, JobSource, NormalizedJob
 from local_job_agent.services.answers import (
     AnswerCategory,
     QualitativeAnswer,
@@ -101,9 +104,9 @@ def test_qualitative_and_unsafe_fields_require_human_review() -> None:
     salary = answer_question("What is your desired salary?", profile)
     assert qualitative.category is AnswerCategory.CUSTOM_QUALITATIVE
     assert qualitative.requires_review
-    assert demographic.category is AnswerCategory.OPTIONAL_DEMOGRAPHIC
+    assert demographic.category is AnswerCategory.DETERMINISTIC
     assert salary.category is AnswerCategory.HIGH_RISK
-    assert demographic.value is None and salary.value is None
+    assert demographic.value == "decline_to_self_identify" and salary.value is None
 
     relocation = answer_question(
         "Are you able to work from Foster City if open to relocation?", profile
@@ -146,3 +149,85 @@ def test_qualitative_questions_are_batched_and_remain_review_required() -> None:
     assert client.calls == 1
     assert set(drafts) == {"q1", "q2"}
     assert all(answer.requires_review for answer in drafts.values())
+
+
+def test_guarded_submission_modes() -> None:
+    assert not submission_allowed(SubmitMode.REVIEW)
+    assert not submission_allowed(SubmitMode.CONFIRM_ONCE, confirmation="yes")
+    assert submission_allowed(
+        SubmitMode.CONFIRM_ONCE, confirmation="SUBMIT THIS APPLICATION"
+    )
+    assert not submission_allowed(
+        SubmitMode.AUTO, auto_submit_enabled=True, explicit_auto_flag=False
+    )
+    assert not submission_allowed(
+        SubmitMode.AUTO, auto_submit_enabled=True, explicit_auto_flag=True, captcha=True
+    )
+    assert not submission_allowed(
+        SubmitMode.AUTO, auto_submit_enabled=True, explicit_auto_flag=True,
+        required_fields_left=["legal attestation"],
+    )
+    assert submission_allowed(
+        SubmitMode.AUTO, auto_submit_enabled=True, explicit_auto_flag=True
+    )
+
+
+def test_submission_status_requires_credible_confirmation() -> None:
+    attempted = analyze_form_html("<form></form>").model_copy(
+        update={"submission_attempted": True}
+    )
+    assert application_status_for_result(attempted) is ApplicationStatus.SUBMISSION_UNCONFIRMED
+    confirmed = attempted.model_copy(update={"submission_confirmed": True})
+    assert application_status_for_result(confirmed) is ApplicationStatus.SUBMITTED
+
+
+def test_routine_employment_availability_and_company_history_are_deterministic() -> None:
+    profile = load_profile(PROFILE)
+    current = answer_question("Current company", profile, required=True)
+    assert current.value == "Example Labs"
+    assert answer_question("When can you start?", profile).value == "As soon as possible"
+    previous = answer_question(
+        "Have you previously interviewed at Fictional Systems?",
+        profile,
+        required=True,
+        company="Fictional Systems",
+    )
+    assert previous.value == "No"
+
+    no_active = profile.model_copy(
+        update={
+            "experience": [
+                item.model_copy(update={"current": False, "end_date": item.start_date})
+                for item in profile.experience
+            ]
+        }
+    )
+    assert answer_question("Current company", no_active, required=True).value == (
+        "Not currently employed"
+    )
+    assert answer_question("Current company", no_active, required=False).value is None
+
+
+def test_company_history_absence_never_infers_no() -> None:
+    profile = load_profile(PROFILE)
+    unknown = answer_question(
+        "Have you ever interviewed at Unknown Labs before?",
+        profile,
+        required=True,
+        company="Unknown Labs",
+    )
+    assert unknown.value is None
+    assert unknown.requires_review
+
+
+def test_explicit_demographic_preferences_map_semantically() -> None:
+    profile = load_profile(PROFILE)
+    gender = answer_question("What is your gender?", profile)
+    veteran = answer_question("Veteran status", profile)
+    assert gender.category is AnswerCategory.DETERMINISTIC
+    assert gender.value == "decline_to_self_identify"
+    assert veteran.value == "I am not a protected veteran"
+    assert _matching_option(
+        "No / I do not have a disability",
+        ["Yes, I have a disability", "No, I don't have a disability"],
+    ) == "No, I don't have a disability"

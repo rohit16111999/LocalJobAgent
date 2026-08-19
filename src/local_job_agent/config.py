@@ -26,9 +26,12 @@ class Settings(BaseSettings):
     http_timeout_seconds: float = Field(default=30.0, gt=0, le=300)
     autopilot_minimum_score: int = Field(default=80, ge=0, le=100)
     review_minimum_score: int = Field(default=70, ge=0, le=100)
+    application_minimum_score: int = Field(default=50, ge=0, le=100)
     auto_submit_enabled: bool = False
     strong_sponsorship_positions: int = Field(default=10, ge=1)
     sponsorship_cache_max_age_days: int = Field(default=120, ge=1)
-    maximum_applications_per_run: int = Field(default=10, ge=1, le=100)
+    maximum_applications_per_run: int = Field(default=50, ge=1, le=100)
+    daily_application_target: int = Field(default=50, ge=1, le=100)
+    daily_application_cap: int = Field(default=100, ge=1, le=100)
     job_age_cutoff_days: int = Field(default=45, ge=1, le=365)
     cover_letter_behavior: Literal["required_only", "strong_fit", "never"] = "required_only"

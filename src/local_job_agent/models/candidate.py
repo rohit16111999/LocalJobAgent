@@ -139,6 +139,31 @@ class WorkAuthorizationDocument(StrictModel):
     work_authorizations: list[WorkAuthorization] = Field(default_factory=list)
 
 
+class Availability(StrictModel):
+    status: Literal["immediately", "two_weeks", "specific_date"]
+    earliest_start_date: date | None = None
+
+    @model_validator(mode="after")
+    def specific_date_is_present(self) -> Availability:
+        if self.status == "specific_date" and self.earliest_start_date is None:
+            raise ValueError("specific_date availability requires earliest_start_date")
+        return self
+
+
+class CompanyHistory(StrictModel):
+    company: NonEmptyStr
+    previously_interviewed: bool | None = None
+    previously_applied: bool | None = None
+    previously_employed: bool | None = None
+
+
+class DemographicPreferences(StrictModel):
+    gender: str | None = None
+    race_ethnicity: str | None = None
+    has_disability: bool | None = None
+    protected_veteran: bool | None = None
+
+
 class Preferences(StrictModel):
     target_titles: list[NonEmptyStr] = Field(default_factory=list)
     target_locations: list[NonEmptyStr] = Field(default_factory=list)
@@ -149,6 +174,9 @@ class Preferences(StrictModel):
     minimum_base_salary_usd: int | None = Field(default=None, ge=0)
     willing_to_relocate: bool | None = None
     excluded_companies: list[NonEmptyStr] = Field(default_factory=list)
+    availability: Availability | None = None
+    company_history: list[CompanyHistory] = Field(default_factory=list)
+    demographic_preferences: DemographicPreferences | None = None
 
 
 class PreferencesDocument(StrictModel):

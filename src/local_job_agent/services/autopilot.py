@@ -13,7 +13,6 @@ from local_job_agent.models.sponsorship import SponsorshipDecision, SponsorshipS
 from local_job_agent.models.workflow import (
     AutopilotResult,
     EligibilityDecision,
-    ExperienceDecision,
     JobEvaluation,
     RankedCandidate,
     RunSummary,
@@ -36,11 +35,15 @@ def _already_processed(
     job_id: int,
     *,
     retry_blocked: bool,
+    reconsider_skipped: bool,
 ) -> bool:
     application = repository.application_for_job(job_id)
     if application is None:
         return False
-    return not (retry_blocked and application[1] == ApplicationStatus.BLOCKED.value)
+    retryable = (retry_blocked and application[1] == ApplicationStatus.BLOCKED.value) or (
+        reconsider_skipped and application[1] == ApplicationStatus.SKIPPED.value
+    )
+    return not retryable
 
 
 def _save_outcome(
@@ -66,6 +69,7 @@ def run_autopilot(
     discover: bool = True,
     applications_root: Path = Path("applications"),
     retry_blocked: bool = False,
+    reconsider_skipped: bool = False,
 ) -> AutopilotResult:
     profile = load_profile(settings.profile_dir)
     sponsorship = SponsorshipIndex(
@@ -100,7 +104,12 @@ def run_autopilot(
     for job in jobs:
         if job.id is None:
             continue
-        if _already_processed(repository, job.id, retry_blocked=retry_blocked):
+        if _already_processed(
+            repository,
+            job.id,
+            retry_blocked=retry_blocked,
+            reconsider_skipped=reconsider_skipped,
+        ):
             summary.duplicates_applied += 1
             rejection_reasons["DUPLICATE_OR_PROCESSED"] += 1
             continue
@@ -117,23 +126,6 @@ def run_autopilot(
             evaluations.append(evaluation)
             _save_outcome(repository, evaluation, ApplicationStatus.SKIPPED, dry_run=dry_run)
             continue
-        if not sponsor.passes_gate:
-            summary.needs_review += 1
-            rejection_reasons[f"SPONSORSHIP_{sponsor.status.value}"] += 1
-            evaluation = JobEvaluation(
-                job_id=job.id,
-                sponsorship=sponsor,
-                outcome=ApplicationStatus.READY_FOR_REVIEW.value,
-                reason=sponsor.reason,
-            )
-            evaluations.append(evaluation)
-            _save_outcome(
-                repository,
-                evaluation,
-                ApplicationStatus.READY_FOR_REVIEW,
-                dry_run=dry_run,
-            )
-            continue
         eligibility = role_eligibility(
             job,
             profile,
@@ -142,7 +134,7 @@ def run_autopilot(
         if not eligibility.eligible:
             summary.eligibility_rejected += 1
             rejection_reasons.update(eligibility.reason_codes)
-            if "LOW_ROLE_RELEVANCE" in eligibility.reason_codes:
+            if "CLEARLY_UNRELATED" in eligibility.reason_codes:
                 summary.low_relevance += 1
             evaluation = JobEvaluation(
                 job_id=job.id,
@@ -163,7 +155,11 @@ def run_autopilot(
         ),
         reverse=True,
     )
-    attempt_limit = limit or settings.maximum_applications_per_run
+    attempt_limit = min(
+        limit or settings.daily_application_target,
+        settings.maximum_applications_per_run,
+        settings.daily_application_cap,
+    )
     client = (
         None
         if no_llm
@@ -196,7 +192,7 @@ def run_autopilot(
                     recommendation=score.recommendation,
                 )
             )
-            if score.overall < settings.review_minimum_score:
+            if score.overall < settings.application_minimum_score:
                 summary.low_relevance += 1
                 evaluation = JobEvaluation(
                     job_id=job.id or 0,
@@ -209,47 +205,7 @@ def run_autopilot(
                 evaluations.append(evaluation)
                 _save_outcome(repository, evaluation, ApplicationStatus.SKIPPED, dry_run=dry_run)
                 continue
-            if eligibility.experience_decision in {
-                ExperienceDecision.REACH_APPLY,
-                ExperienceDecision.REVIEW,
-            }:
-                summary.qualified += 1
-                summary.needs_review += 1
-                evaluation = JobEvaluation(
-                    job_id=job.id or 0,
-                    sponsorship=sponsor,
-                    eligibility=eligibility,
-                    fit_score=score.overall,
-                    outcome=ApplicationStatus.READY_FOR_REVIEW.value,
-                    reason=f"Experience policy requires {eligibility.experience_decision.value}",
-                )
-                evaluations.append(evaluation)
-                _save_outcome(
-                    repository,
-                    evaluation,
-                    ApplicationStatus.READY_FOR_REVIEW,
-                    dry_run=dry_run,
-                )
-                continue
             summary.qualified += 1
-            if score.overall < settings.autopilot_minimum_score:
-                summary.needs_review += 1
-                evaluation = JobEvaluation(
-                    job_id=job.id or 0,
-                    sponsorship=sponsor,
-                    eligibility=eligibility,
-                    fit_score=score.overall,
-                    outcome=ApplicationStatus.READY_FOR_REVIEW.value,
-                    reason="Fit score requires human review",
-                )
-                evaluations.append(evaluation)
-                _save_outcome(
-                    repository,
-                    evaluation,
-                    ApplicationStatus.READY_FOR_REVIEW,
-                    dry_run=dry_run,
-                )
-                continue
             package_path: str | None = None
             if not dry_run:
                 package = prepare_application(applications_root, job, profile, score)
@@ -264,7 +220,7 @@ def run_autopilot(
                 eligibility=eligibility,
                 fit_score=score.overall,
                 outcome=ApplicationStatus.READY_FOR_REVIEW.value,
-                reason="Prepared safely; browser review and manual submission required",
+                reason="Prepared safely; explicit browser submit mode required",
                 package_path=package_path,
             )
             evaluations.append(evaluation)

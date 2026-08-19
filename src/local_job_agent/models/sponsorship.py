@@ -38,10 +38,7 @@ class SponsorshipDecision(BaseModel):
 
     @property
     def passes_gate(self) -> bool:
-        return self.status in {
-            SponsorshipStatus.EXPLICIT_YES,
-            SponsorshipStatus.STRONG_HISTORY,
-        }
+        return self.status is not SponsorshipStatus.EXPLICIT_NO
 
     @property
     def requires_review(self) -> bool:

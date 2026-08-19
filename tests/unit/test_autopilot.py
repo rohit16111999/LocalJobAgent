@@ -81,15 +81,29 @@ def test_only_sponsored_eligible_jobs_reach_ranking(tmp_path: Path) -> None:
 
     assert repository.latest_score(eligible_id) is not None
     assert repository.latest_score(rejected_id) is None
-    assert repository.latest_score(unknown_id) is None
+    assert repository.latest_score(unknown_id) is not None
     assert repository.latest_score(unrelated_id) is None
     assert result.summary.visa_rejected == 1
     assert result.summary.eligibility_rejected == 1
-    assert result.summary.needs_review == 1
     assert result.rejection_reasons["SPONSORSHIP_EXPLICIT_NO"] == 1
-    assert result.rejection_reasons["SPONSORSHIP_UNKNOWN"] == 1
-    assert result.rejection_reasons["UNRELATED_ROLE"] == 1
+    assert result.rejection_reasons["CLEARLY_UNRELATED"] == 1
     assert result.ranked_candidates[0].job_id == eligible_id
+
+
+def test_reconsider_skipped_but_never_submitted(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    _seed_sponsorship(settings)
+    repository = Repository(create_database(settings.database_path))
+    skipped = repository.upsert_job(_job("Fictional Strong Systems Inc", "AI Engineer", "s"))
+    submitted = repository.upsert_job(_job("Fictional Strong Systems Inc", "AI Engineer", "x"))
+    repository.transition(skipped, ApplicationStatus.SKIPPED)
+    repository.transition(submitted, ApplicationStatus.SUBMITTED)
+    result = run_autopilot(
+        settings, repository, dry_run=True, no_llm=True, discover=False,
+        reconsider_skipped=True,
+    )
+    assert any(item.job_id == skipped for item in result.ranked_candidates)
+    assert not any(item.job_id == submitted for item in result.ranked_candidates)
 
 
 def test_package_review_routing_and_duplicate_protection(tmp_path: Path) -> None:

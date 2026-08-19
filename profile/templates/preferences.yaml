@@ -6,3 +6,6 @@ preferences:
   minimum_base_salary_usd: null
   willing_to_relocate: null
   excluded_companies: []
+  availability: null
+  company_history: []
+  demographic_preferences: null

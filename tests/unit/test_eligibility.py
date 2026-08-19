@@ -82,7 +82,37 @@ def test_conditional_engineer_titles_require_technical_context() -> None:
         _job("Solutions Engineer", "Manage sales accounts and commercial renewals."), profile
     )
     assert not rejected.eligible
-    assert "LOW_ROLE_RELEVANCE" in rejected.reason_codes
+    assert "CLEARLY_UNRELATED" in rejected.reason_codes
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Forward Deployed Engineer", "AI Forward Deployed Engineer",
+        "Forward Deployed AI Engineer", "Forward Deployed Data Engineer",
+        "Forward Deployed ML Engineer", "Forward Deployed Software Engineer",
+        "Forward Deployment Engineer", "AI Platform Engineer", "AI Integration Engineer",
+        "AI Infrastructure Engineer", "GenAI Engineer", "LLM Engineer",
+        "Software Development Engineer", "Backend Engineer", "Product Engineer",
+        "Cloud Engineer", "Platform Engineer", "Data Engineer", "Analytics Engineer",
+        "Data Analyst", "Business Analyst", "Business Systems Analyst",
+    ],
+)
+def test_high_recall_role_variants(title: str) -> None:
+    description = "Build Python and SQL APIs, automation, analytics, and cloud data pipelines."
+    assert role_eligibility(_job(title, description), load_profile(PROFILE)).eligible
+
+
+def test_conditional_finance_and_jd_rescue() -> None:
+    profile = load_profile(PROFILE)
+    technical = "Use Python, SQL, APIs, data pipelines, BI, cloud, and automation."
+    assert role_eligibility(_job("Financial Data Analyst", technical), profile).eligible
+    assert role_eligibility(
+        _job("Strategic Implementation Specialist", technical), profile
+    ).eligible
+    accountant = role_eligibility(_job("Accountant", "Accounting, tax, audit, and FP&A."), profile)
+    assert not accountant.eligible
+    assert "CLEARLY_UNRELATED" in accountant.reason_codes
 
 
 def _profile_with_years(years: int):

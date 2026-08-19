@@ -143,11 +143,143 @@ def answer_catalog(profile: CandidateProfile) -> dict[str, GroundedAnswer]:
             source_ids=[f"education.{education.id}.degree"],
             reason="Structured education fact",
         )
+    current_roles = [item for item in profile.experience if item.end_date is None]
+    full_time_current = [item for item in current_roles if item.employment_type == "full_time"]
+    if len(full_time_current) == 1:
+        current_roles = full_time_current
+    if len(current_roles) == 1:
+        current = current_roles[0]
+        catalog["current company"] = GroundedAnswer(
+            category=AnswerCategory.DETERMINISTIC,
+            value=current.employer,
+            source_ids=[f"experience.{current.id}.employer"],
+            reason="Structured current-employment fact",
+        )
     return catalog
 
 
-def answer_question(question: str, profile: CandidateProfile) -> GroundedAnswer:
+def _availability_answer(question: str, profile: CandidateProfile) -> GroundedAnswer | None:
+    availability = profile.preferences.availability
+    if availability is None:
+        return None
+    if availability.status == "immediately":
+        value = "As soon as possible"
+        source = "preferences.availability.status"
+    elif availability.status == "two_weeks":
+        value = "Two weeks after accepting an offer"
+        source = "preferences.availability.status"
+    else:
+        assert availability.earliest_start_date is not None
+        value = availability.earliest_start_date.isoformat()
+        source = "preferences.availability.earliest_start_date"
+    return GroundedAnswer(
+        category=AnswerCategory.DETERMINISTIC,
+        value=value,
+        source_ids=[source],
+        reason="Structured availability fact",
+    )
+
+
+def _company_history_answer(
+    question: str,
+    profile: CandidateProfile,
+    company: str | None,
+    prior_company_statuses: list[str],
+) -> GroundedAnswer | None:
     normalized = _normalized(question)
+    if not company or not re.search(r"\b(?:previous(?:ly)?|ever|before|prior)\b", normalized):
+        return None
+    key = (
+        "previously_interviewed" if "interview" in normalized
+        else "previously_employed" if re.search(r"\b(?:work|employ)\b", normalized)
+        else "previously_applied" if "appl" in normalized
+        else None
+    )
+    if key is None:
+        return None
+    company_key = _normalized(company)
+    stored_pair = next(
+        (
+            (position, item)
+            for position, item in enumerate(profile.preferences.company_history)
+            if _normalized(item.company) == company_key
+        ),
+        None,
+    )
+    stored_position, stored = stored_pair if stored_pair else (None, None)
+    value = getattr(stored, key) if stored else None
+    interview_statuses = {
+        "RECRUITER_SCREEN", "TECHNICAL_INTERVIEW", "FINAL_INTERVIEW", "OFFER"
+    }
+    database_evidence = (
+        key == "previously_interviewed"
+        and bool(interview_statuses.intersection(prior_company_statuses))
+    ) or (key == "previously_applied" and bool(prior_company_statuses))
+    if database_evidence:
+        value = True
+    if value is None:
+        return None
+    return GroundedAnswer(
+        category=AnswerCategory.DETERMINISTIC,
+        value="Yes" if value else "No",
+        source_ids=(
+            [f"preferences.company_history.{stored_position}.{key}"]
+            if stored_position is not None
+            else ["local_application_history"]
+        ),
+        reason="Verified company-specific application history",
+    )
+
+
+def answer_question(
+    question: str,
+    profile: CandidateProfile,
+    *,
+    required: bool = False,
+    company: str | None = None,
+    prior_company_statuses: list[str] | None = None,
+) -> GroundedAnswer:
+    normalized = _normalized(question)
+    company_history = _company_history_answer(
+        question, profile, company, prior_company_statuses or []
+    )
+    if company_history:
+        return company_history
+    if re.search(
+        r"\b(?:when can you start|earliest start|notice period|availability|timeline)\b",
+        normalized,
+    ):
+        availability = _availability_answer(question, profile)
+        if availability:
+            return availability
+    demographics = profile.preferences.demographic_preferences
+    demographic_value: str | None = None
+    demographic_source: str | None = None
+    if demographics and re.search(r"\b(?:gender|sex)\b", normalized):
+        demographic_value = demographics.gender
+        demographic_source = "gender"
+    elif demographics and re.search(r"\b(?:race|ethnicity)\b", normalized):
+        demographic_value = demographics.race_ethnicity
+        demographic_source = "race_ethnicity"
+    elif demographics and "disability" in normalized and demographics.has_disability is not None:
+        demographic_value = (
+            "Yes" if demographics.has_disability else "No / I do not have a disability"
+        )
+        demographic_source = "has_disability"
+    elif demographics and "veteran" in normalized and demographics.protected_veteran is not None:
+        demographic_value = (
+            "I identify as a protected veteran"
+            if demographics.protected_veteran
+            else "I am not a protected veteran"
+        )
+        demographic_source = "protected_veteran"
+    if demographic_value and demographic_source:
+        return GroundedAnswer(
+            category=AnswerCategory.DETERMINISTIC,
+            value=demographic_value,
+            source_ids=[f"preferences.demographic_preferences.{demographic_source}"],
+            reason="Explicit stored demographic preference",
+        )
     if re.search(r"\b(?:race|ethnicity|gender|sex|disability|veteran)\b", normalized):
         return GroundedAnswer(
             category=AnswerCategory.OPTIONAL_DEMOGRAPHIC,
@@ -166,12 +298,12 @@ def answer_question(question: str, profile: CandidateProfile) -> GroundedAnswer:
         )
     experience_match = re.search(r"\b(\d{1,2})\s*(?:plus|\+)?\s*years?\b", normalized)
     if experience_match and re.search(r"\b(?:do you have|have you|experience)\b", normalized):
-        required = float(experience_match.group(1))
+        required_years = float(experience_match.group(1))
         experience = assess_experience_question(question, profile)
         years = experience.relevant_professional_experience_years
         return GroundedAnswer(
             category=AnswerCategory.DETERMINISTIC,
-            value="Yes" if years >= required else "No",
+            value="Yes" if years >= required_years else "No",
             source_ids=[
                 source
                 for item in profile.experience
@@ -180,7 +312,10 @@ def answer_question(question: str, profile: CandidateProfile) -> GroundedAnswer:
                     f"experience.{item.id}.end_date",
                 )
             ],
-            reason=f"Compared {years:.2f} verified non-overlapping years with {required:.0f}",
+            reason=(
+                f"Compared {years:.2f} verified non-overlapping years with "
+                f"{required_years:.0f}"
+            ),
         )
     if "how many years" in normalized and "experience" in normalized:
         experience = assess_experience_question(question, profile)
@@ -199,6 +334,17 @@ def answer_question(question: str, profile: CandidateProfile) -> GroundedAnswer:
             reason="Calculated verified non-overlapping professional experience",
         )
     catalog = answer_catalog(profile)
+    if "current company" in normalized:
+        answer = catalog.get("current company")
+        if answer:
+            return answer
+        return GroundedAnswer(
+            category=AnswerCategory.DETERMINISTIC if required else AnswerCategory.UNKNOWN,
+            value="Not currently employed" if required else None,
+            source_ids=[f"experience.{item.id}.end_date" for item in profile.experience],
+            requires_review=False,
+            reason="No active experience record exists",
+        )
     if "legally authorized" in normalized or "authorized to work" in normalized:
         return catalog.get(
             "work authorization",
@@ -248,6 +394,7 @@ def answer_question(question: str, profile: CandidateProfile) -> GroundedAnswer:
         "github",
         "school",
         "degree",
+        "current company",
     )
     for key in identity_fields:
         if normalized == key or f"your {key}" in normalized:
@@ -260,7 +407,7 @@ def answer_question(question: str, profile: CandidateProfile) -> GroundedAnswer:
             return answer
     if re.search(
         r"\b(?:why|excites|strong fit|relevant project|relevant experience|tell us about|"
-        r"describe)\b",
+        r"describe|proudest|walk us through)\b",
         normalized,
     ):
         return GroundedAnswer(

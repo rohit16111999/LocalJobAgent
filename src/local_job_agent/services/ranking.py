@@ -107,8 +107,8 @@ def rank_job(
         authorization = {
             SponsorshipStatus.EXPLICIT_YES: 100,
             SponsorshipStatus.STRONG_HISTORY: 90,
-            SponsorshipStatus.WEAK_HISTORY: 45,
-            SponsorshipStatus.UNKNOWN: 30,
+            SponsorshipStatus.WEAK_HISTORY: 80,
+            SponsorshipStatus.UNKNOWN: 75,
             SponsorshipStatus.EXPLICIT_NO: 0,
         }[sponsorship.status]
         if sponsorship.status is SponsorshipStatus.EXPLICIT_NO:
@@ -147,14 +147,14 @@ def rank_job(
         if experience_decision is ExperienceDecision.REACH_APPLY
         else "REVIEW"
         if experience_decision is ExperienceDecision.REVIEW
-        else "APPLY NOW"
-        if overall >= 90
-        else "STRONG APPLY"
+        else "PRIORITY APPLY"
         if overall >= 80
-        else "APPLY"
+        else "STRONG APPLY"
         if overall >= 70
-        else "OPTIONAL"
-        if overall >= 60
+        else "APPLY"
+        if overall >= 55
+        else "LOWER PRIORITY APPLY"
+        if overall >= 50
         else "SKIP"
     )
     return FitResult(

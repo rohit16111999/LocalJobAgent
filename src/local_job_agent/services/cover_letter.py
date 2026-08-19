@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from xml.sax.saxutils import escape
+
+from pypdf import PdfReader
 
 from local_job_agent.models.candidate import CandidateProfile
 from local_job_agent.models.job import NormalizedJob
@@ -23,12 +26,54 @@ def cover_letter_required(job: NormalizedJob) -> bool:
     )
 
 
-def should_generate_cover_letter(job: NormalizedJob, behavior: str, fit_score: int) -> bool:
-    if behavior == "never":
-        return False
-    if cover_letter_required(job):
-        return True
-    return behavior == "strong_fit" and fit_score >= 90
+def should_generate_cover_letter(
+    job: NormalizedJob,
+    behavior: str,
+    fit_score: int,
+    *,
+    form_has_cover_letter: bool = False,
+) -> bool:
+    del behavior, fit_score
+    return cover_letter_required(job) or form_has_cover_letter
+
+
+def professional_cover_letter_filename(profile: CandidateProfile) -> str:
+    name = profile.identity.legal_name or profile.identity.preferred_name
+    parts = re.findall(r"[A-Za-z0-9]+", name)
+    visible = parts if len(parts) <= 2 else [parts[0], parts[-1]]
+    return f"{'_'.join(visible)}_Cover_Letter.pdf"
+
+
+def _render_cover_letter_pdf(path: Path, paragraphs: list[str]) -> None:
+    from reportlab.lib.enums import TA_LEFT
+    from reportlab.lib.pagesizes import LETTER
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import inch
+    from reportlab.platypus import Flowable, Paragraph, SimpleDocTemplate, Spacer
+
+    document = SimpleDocTemplate(
+        str(path),
+        pagesize=LETTER,
+        leftMargin=0.8 * inch,
+        rightMargin=0.8 * inch,
+        topMargin=0.75 * inch,
+        bottomMargin=0.75 * inch,
+    )
+    style = ParagraphStyle(
+        "CoverLetter",
+        fontName="Times-Roman",
+        fontSize=11,
+        leading=15,
+        alignment=TA_LEFT,
+        spaceAfter=0,
+    )
+    story: list[Flowable] = []
+    for paragraph in paragraphs:
+        story.append(Paragraph(escape(paragraph).replace("\n", "<br/>"), style))
+        story.append(Spacer(1, 11))
+    document.build(story)
+    if len(PdfReader(path).pages) != 1:
+        raise ValueError("cover letter must render as exactly one page")
 
 
 def generate_cover_letter(
@@ -94,6 +139,7 @@ def generate_cover_letter(
         raise ValueError(f"cover letter length outside policy: {word_count} words")
     path = package / "cover_letter.md"
     path.write_text(text, encoding="utf-8")
+    _render_cover_letter_pdf(package / professional_cover_letter_filename(profile), paragraphs)
     claims = [
         ClaimProvenance(claim=claim, source_ids=[source_id], verified=True)
         for claim, source_id in evidence

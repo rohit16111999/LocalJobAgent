@@ -1,12 +1,14 @@
 from pathlib import Path
 
 import pytest
+from pypdf import PdfReader
 
 from local_job_agent.models.job import JobSource, NormalizedJob
 from local_job_agent.services.application import build_resume_content
 from local_job_agent.services.cover_letter import (
     cover_letter_required,
     generate_cover_letter,
+    professional_cover_letter_filename,
     should_generate_cover_letter,
 )
 from local_job_agent.services.profile import load_profile
@@ -31,7 +33,8 @@ def test_cover_letter_policy_skips_when_unnecessary() -> None:
     job = _job("Build Python systems.")
     assert not cover_letter_required(job)
     assert not should_generate_cover_letter(job, "required_only", 99)
-    assert should_generate_cover_letter(job, "strong_fit", 95)
+    assert not should_generate_cover_letter(job, "strong_fit", 95)
+    assert should_generate_cover_letter(job, "required_only", 10, form_has_cover_letter=True)
 
 
 def test_cover_letter_uses_verified_evidence(tmp_path: Path) -> None:
@@ -42,6 +45,9 @@ def test_cover_letter_uses_verified_evidence(tmp_path: Path) -> None:
     path = generate_cover_letter(package, job, profile, build_resume_content(profile, job))
     assert 180 <= len(path.read_text(encoding="utf-8").split()) <= 300
     assert (package / "cover_letter_provenance.json").is_file()
+    pdf = package / professional_cover_letter_filename(profile)
+    assert pdf.is_file()
+    assert len(PdfReader(pdf).pages) == 1
 
 
 def test_cover_letter_rejects_unknown_provenance(tmp_path: Path) -> None:

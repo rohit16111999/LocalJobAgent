@@ -51,6 +51,8 @@ def test_explicit_language_and_history_gate(tmp_path: Path) -> None:
     )
     assert index.decide(_job("Fictional Weak Labs, Inc.")).status is SponsorshipStatus.WEAK_HISTORY
     assert index.decide(_job("Unknown Fictional Employer")).status is SponsorshipStatus.UNKNOWN
+    assert index.decide(_job("Fictional Weak Labs, Inc.")).passes_gate
+    assert index.decide(_job("Unknown Fictional Employer")).passes_gate
 
     negative = index.decide(
         _job("Fictional Strong Systems Inc", "We cannot sponsor this position now or later.")

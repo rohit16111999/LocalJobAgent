@@ -213,6 +213,19 @@ class Repository:
             ).all()
             return [(row[0], row[1], row[2], row[3]) for row in rows]
 
+    def application_statuses_for_company(self, company: str) -> list[str]:
+        """Return recorded application states for one exact stored company name."""
+
+        with Session(self.engine) as session:
+            return list(
+                session.scalars(
+                    select(ApplicationRow.status)
+                    .join(JobRow, JobRow.id == ApplicationRow.job_id)
+                    .join(CompanyRow, CompanyRow.id == JobRow.company_id)
+                    .where(CompanyRow.name == company)
+                ).all()
+            )
+
     def review_items(self) -> list[ReviewItem]:
         statuses = {
             ApplicationStatus.READY_FOR_REVIEW.value,
