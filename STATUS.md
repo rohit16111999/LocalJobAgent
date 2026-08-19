@@ -26,6 +26,22 @@ Core LocalJobAgent v1 — live verified
 - Added visible Playwright-assisted field filling with no submit capability.
 - Live-verified the complete fictional-data workflow with `qwen3:14b` structured output.
 - Live-verified Chromium against a local test form; zero submissions reached the server.
+- Added deterministic JD-tailored one-page resume selection and ATS-safe PDF rendering with dynamic
+  linked headers, compact ordered sections, Month Year dates, quantified-impact emphasis, and provenance.
+- Hardened canonical employer limit matching; added legal-name headers, compact certifications, optional
+  structured GPA rendering, and identifier-safe quantitative emphasis.
+- Restored the traditional resume hierarchy with ruled section headings and aligned employer/title,
+  date/location rows; broadened evidence-backed skills and project selection without premature trimming.
+- Locked the default renderer to the serif master template: full-width heading rules, 3/4/1 experience
+  limits, dense skills/certifications, five preferred projects with technology lines, and compact education.
+- Matched the master PDF's 612x792 page, 36pt horizontal margins, Times typography, and compact leading;
+  the full-density fictional fixture fits one page without dropping sections, records, or bullets.
+- Preserved full verified experience/project bullets, restored evidence-backed project URI annotations,
+  and added adaptive spacing plus bottom-position diagnostics to avoid cramped, underused pages.
+- Finalized master-resume spacing, deterministic skill order, and two-bullet LocalJobAgent evidence while
+  retaining 3/4/1 employment evidence and one bullet for every other default project.
+- Added evidence-gated concise display wording, compact certification exam-code removal, and the final
+  LocalJobAgent/ExceptionOS/Distributed Metadata Store/EntitleGuard/ProofPay master ordering.
 
 ## Verification performed
 
@@ -33,8 +49,11 @@ Core LocalJobAgent v1 — live verified
 - `uv run ruff format --check .`: passed.
 - `uv run ruff check .`: passed; all checks passed.
 - `uv run mypy src`: passed; no issues in 25 source files.
-- `uv run pytest`: passed; 13 default tests plus 2 opt-in live tests.
+- `uv run pytest`: passed; 21 default tests, with 2 opt-in live tests skipped.
 - Live Ollama/Playwright suite: 2 passed in 73.48 seconds.
+- `uv run pytest tests/unit/test_resume.py -q`: 8 passed, covering one-page PDF validation via `pypdf`,
+  section order, links, relocation, canonical employer limits, certifications, GPA, dates, quantities,
+  identifier safety, estimates, project/skill selection, extracted layout content, and provenance.
 - `uv run jobagent --version`: passed; reported `jobagent 0.1.0`.
 - `uv run jobagent --help`: passed; listed `doctor`, `setup`, and `profile`.
 - `uv run jobagent profile validate --path profile/templates`: passed with zero placeholder records.
@@ -45,7 +64,7 @@ Core LocalJobAgent v1 — live verified
 ## Known issues
 
 - LaTeX and `pdftotext` are absent; PDF generation works through ReportLab, while optional LaTeX and
-  external ATS text extraction remain unavailable.
+  external ATS text extraction remain unavailable. One-page validation uses the PDF page tree via `pypdf`.
 
 ## Blockers
 
