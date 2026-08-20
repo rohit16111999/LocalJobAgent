@@ -131,7 +131,7 @@ def _pilot_one(
     profile = load_profile(settings.profile_dir)
     attempted = 0
     for candidate in result.ranked_candidates:
-        if candidate.fit_score < 60 or attempted >= 3:
+        if candidate.fit_score < settings.application_minimum_score or attempted >= 3:
             break
         job = _required_job(repository, candidate.job_id)
         eligibility = role_eligibility(
@@ -162,19 +162,34 @@ def _pilot_one(
             generate_cover_letter(package, job, profile, build_resume_content(profile, job))
         try:
             browser = assist_application(
-                job, profile, package, wait_for_review=False,
-            submit_mode=SubmitMode.CONFIRM_ONCE,
-            prior_company_statuses=repository.application_statuses_for_company(job.company),
+                job,
+                profile,
+                package,
+                wait_for_review=False,
+                client=OllamaClient(str(settings.ollama_url), settings.ollama_model, timeout=180),
+                submit_mode=SubmitMode.REVIEW,
+                prior_company_statuses=repository.application_statuses_for_company(job.company),
+                interactive_capture=True,
             )
         except Exception:
             repository.transition(candidate.job_id, ApplicationStatus.BLOCKED, str(package))
             continue
         if browser.disposition is BrowserDisposition.BLOCKED:
             repository.transition(candidate.job_id, ApplicationStatus.BLOCKED, str(package))
+            if browser.reason in {"BLOCKED_CAPTCHA", "CAPTCHA_REQUIRED"}:
+                typer.echo(
+                    f"PILOT BLOCKED | job {candidate.job_id} | {browser.reason}; "
+                    "browser session was not restarted"
+                )
+                return
             continue
         status = application_status_for_result(browser)
         write_submission_audit(
-            package, job, browser, SubmitMode.CONFIRM_ONCE, score=candidate.fit_score,
+            package,
+            job,
+            browser,
+            SubmitMode.REVIEW,
+            score=candidate.fit_score,
             role_family=eligibility.role_family.value if eligibility.role_family else None,
             sponsorship_status=sponsorship.status.value,
             experience_decision=eligibility.experience_decision.value,
@@ -516,15 +531,24 @@ def apply(
         _gate_job(settings, job, profile)
         client = OllamaClient(str(settings.ollama_url), settings.ollama_model, timeout=180)
         result = assist_application(
-            job, profile, package, client=client, submit_mode=submit_mode,
+            job,
+            profile,
+            package,
+            client=client,
+            submit_mode=submit_mode,
             auto_submit_enabled=settings.auto_submit_enabled,
             prior_company_statuses=repository.application_statuses_for_company(job.company),
+            interactive_capture=submit_mode is SubmitMode.REVIEW,
         )
         score = repository.latest_score(job_id)
         eligibility = role_eligibility(job, profile)
         sponsorship = _sponsorship_index(settings).decide(job)
         write_submission_audit(
-            package, job, result, submit_mode, score=score.overall if score else None,
+            package,
+            job,
+            result,
+            submit_mode,
+            score=score.overall if score else None,
             role_family=eligibility.role_family.value if eligibility.role_family else None,
             sponsorship_status=sponsorship.status.value,
             experience_decision=eligibility.experience_decision.value,

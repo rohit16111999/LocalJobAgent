@@ -92,8 +92,33 @@ def parse_lever(payload: list[dict[str, Any]], company: str) -> list[NormalizedJ
     jobs = []
     for item in payload:
         categories = item.get("categories") or {}
-        description = clean_html(item.get("descriptionPlain") or item.get("description"))
+        description_parts = [clean_html(item.get("descriptionPlain") or item.get("description"))]
+        for section in item.get("lists") or []:
+            heading = str(section.get("text") or "").strip()
+            content = clean_html(section.get("content"))
+            if heading:
+                description_parts.append(heading)
+            if content:
+                description_parts.append(content)
+        closing = clean_html(item.get("additionalPlain") or item.get("additional"))
+        if closing:
+            description_parts.append(closing)
+        description = "\n".join(part for part in description_parts if part).strip()
         location = categories.get("location")
+
+        lever_workplace = str(item.get("workplaceType") or "").casefold().strip()
+        workplace_aliases = {
+            "on-site": WorkplaceType.ONSITE,
+            "onsite": WorkplaceType.ONSITE,
+            "remote": WorkplaceType.REMOTE,
+            "hybrid": WorkplaceType.HYBRID,
+            "unspecified": WorkplaceType.UNKNOWN,
+        }
+        workplace_type = workplace_aliases.get(
+            lever_workplace,
+            WorkplaceType(workplace(location or description)),
+        )
+
         jobs.append(
             NormalizedJob(
                 source=JobSource.LEVER,
@@ -102,7 +127,7 @@ def parse_lever(payload: list[dict[str, Any]], company: str) -> list[NormalizedJ
                 company=company,
                 title=item["text"],
                 location=location,
-                workplace_type=WorkplaceType(workplace(location or description)),
+                workplace_type=workplace_type,
                 employment_type=categories.get("commitment"),
                 description=description,
                 minimum_experience=minimum_years(description),

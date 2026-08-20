@@ -52,11 +52,20 @@ _CITIZENSHIP = re.compile(
     re.IGNORECASE,
 )
 _CLEARANCE = re.compile(
-    r"\b(?:active|current)\s+(?:security\s+)?clearance\b|"
-    r"\b(?:secret|top secret|ts/sci)\s+clearance\s+(?:is\s+)?required\b",
-    re.IGNORECASE,
+    r"\b(?:active|current)\b.{0,60}\bclearance\b|"
+    r"\b(?:secret|top secret|ts/sci|nato(?: security)?|full scope poly)\b"
+    r".{0,40}\bclearance\b|"
+    r"\b(?:must|need|required)\b.{0,50}\bobtain\b.{0,50}\bclearance\b",
+    re.IGNORECASE | re.DOTALL,
 )
 _CLOSED = re.compile(r"\b(?:position|role|requisition)\s+(?:is\s+)?(?:closed|filled)\b", re.I)
+_US_LOCATION = re.compile(r"\b(?:united states|usa|u\.s\.|u\.s\.a\.|us)\b", re.I)
+_FOREIGN_COUNTRY = re.compile(
+    r"\b(?:united kingdom|canada|germany|france|india|australia|ireland|"
+    r"netherlands|spain|italy|sweden|norway|denmark|finland|switzerland|"
+    r"poland|portugal|singapore|japan|south korea|mexico|brazil)\b",
+    re.I,
+)
 _EXPERIENCE = re.compile(r"\b(\d{1,2})(?:\s*(?:-|\u2013)\s*\d{1,2})?\+?\s+years?\b", re.I)
 _EXPERIENCE_SCOPES = {
     "ml": re.compile(
@@ -391,6 +400,70 @@ def assess_experience_question(
     )
 
 
+def _foreign_only_for_us_authorized_profile(job: NormalizedJob, profile: CandidateProfile) -> bool:
+    # Reject explicit foreign-country locations for a US-work-authorized search.
+    has_us_authorization = any(
+        re.sub(r"[^a-z]", "", item.country.casefold()) in {"unitedstates", "us", "usa"}
+        for item in profile.work_authorizations
+    )
+    if not has_us_authorization or not job.location:
+        return False
+    location = job.location.strip()
+    if not _FOREIGN_COUNTRY.search(location):
+        return False
+    return not bool(_US_LOCATION.search(location))
+
+
+def _normalized_employment_type(value: str | None) -> str | None:
+    if not value:
+        return None
+    normalized = re.sub(r"[^a-z]+", "_", value.casefold()).strip("_")
+    aliases = {
+        "full_time": "full_time",
+        "fulltime": "full_time",
+        "part_time": "part_time",
+        "parttime": "part_time",
+        "contract": "contract",
+        "contractor": "contract",
+        "intern": "internship",
+        "internship": "internship",
+        "temporary": "temporary",
+        "temp": "temporary",
+    }
+    return aliases.get(normalized, normalized)
+
+
+def _employment_type_mismatch(job: NormalizedJob, profile: CandidateProfile) -> bool:
+    allowed = set(profile.preferences.employment_types)
+    if not allowed:
+        return False
+    detected = _normalized_employment_type(job.employment_type)
+    if detected is None and re.search(r"\bintern(?:ship)?\b", job.title, re.I):
+        detected = "internship"
+    return detected is not None and detected not in allowed
+
+
+def _student_only_role_mismatch(job: NormalizedJob, profile: CandidateProfile) -> bool:
+    text = f"{job.title}\n{job.description}"
+    student_requirement = bool(
+        re.search(
+            r"\b(?:must be graduating|must be planning on graduating|"
+            r"currently (?:enrolled|pursuing)|returning to school|"
+            r"final internship before graduating|expected to graduate|"
+            r"graduating in (?:spring|summer|fall|winter|december|may|june))\b",
+            text,
+            re.I,
+        )
+    )
+    if not student_requirement:
+        return False
+    today = date.today()
+    still_student = any(
+        item.end_date is None or item.end_date >= today for item in profile.education
+    )
+    return not still_student
+
+
 def role_eligibility(
     job: NormalizedJob,
     profile: CandidateProfile,
@@ -406,10 +479,38 @@ def role_eligibility(
         codes.append(code)
         reasons.append(reason)
 
+    if _foreign_only_for_us_authorized_profile(job, profile):
+        reject(
+            "NON_US_LOCATION",
+            f"Posting location is outside the U.S. work-authorized search: {job.location}",
+        )
+    if _employment_type_mismatch(job, profile):
+        reject(
+            "EMPLOYMENT_TYPE_MISMATCH",
+            f"Posting employment type is outside configured preferences: {job.employment_type}",
+        )
+    if _student_only_role_mismatch(job, profile):
+        reject(
+            "STUDENT_STATUS_REQUIRED",
+            "Posting requires current/future student status inconsistent with the profile",
+        )
     if _CITIZENSHIP.search(text):
         reject("CITIZENSHIP_REQUIRED", "Posting explicitly requires U.S. citizenship")
-    if _CLEARANCE.search(text):
-        reject("CLEARANCE_REQUIRED", "Posting requires an active security clearance")
+    clearance_context = bool(
+        re.search(r"\bsecurity clearance\b", text, re.I)
+        and re.search(
+            r"\b(?:active|current|required|must|obtain|eligibility|eligible|willingness)\b",
+            text,
+            re.I,
+        )
+        and not re.search(
+            r"\b(?:no|not)\s+(?:security\s+)?clearance\s+(?:is\s+)?required\b",
+            text,
+            re.I,
+        )
+    )
+    if _CLEARANCE.search(text) or clearance_context:
+        reject("CLEARANCE_REQUIRED", "Posting requires or expects a security clearance")
     if _EXTREME_SENIORITY.search(job.title) and not _MTS_TITLE.search(job.title):
         reject("EXTREME_SENIORITY", "Title is above the configured realistic seniority range")
     if _MANAGEMENT.search(job.title) and re.search(

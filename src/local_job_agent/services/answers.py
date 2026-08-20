@@ -143,6 +143,13 @@ def answer_catalog(profile: CandidateProfile) -> dict[str, GroundedAnswer]:
             source_ids=[f"education.{education.id}.degree"],
             reason="Structured education fact",
         )
+        if education.end_date:
+            catalog["graduation year"] = GroundedAnswer(
+                category=AnswerCategory.DETERMINISTIC,
+                value=str(education.end_date.year),
+                source_ids=[f"education.{education.id}.end_date"],
+                reason="Structured education fact",
+            )
     current_roles = [item for item in profile.experience if item.end_date is None]
     full_time_current = [item for item in current_roles if item.employment_type == "full_time"]
     if len(full_time_current) == 1:
@@ -190,9 +197,12 @@ def _company_history_answer(
     if not company or not re.search(r"\b(?:previous(?:ly)?|ever|before|prior)\b", normalized):
         return None
     key = (
-        "previously_interviewed" if "interview" in normalized
-        else "previously_employed" if re.search(r"\b(?:work|employ)\b", normalized)
-        else "previously_applied" if "appl" in normalized
+        "previously_interviewed"
+        if "interview" in normalized
+        else "previously_employed"
+        if re.search(r"\b(?:work|employ)\b", normalized)
+        else "previously_applied"
+        if "appl" in normalized
         else None
     )
     if key is None:
@@ -208,9 +218,7 @@ def _company_history_answer(
     )
     stored_position, stored = stored_pair if stored_pair else (None, None)
     value = getattr(stored, key) if stored else None
-    interview_statuses = {
-        "RECRUITER_SCREEN", "TECHNICAL_INTERVIEW", "FINAL_INTERVIEW", "OFFER"
-    }
+    interview_statuses = {"RECRUITER_SCREEN", "TECHNICAL_INTERVIEW", "FINAL_INTERVIEW", "OFFER"}
     database_evidence = (
         key == "previously_interviewed"
         and bool(interview_statuses.intersection(prior_company_statuses))
@@ -313,8 +321,7 @@ def answer_question(
                 )
             ],
             reason=(
-                f"Compared {years:.2f} verified non-overlapping years with "
-                f"{required_years:.0f}"
+                f"Compared {years:.2f} verified non-overlapping years with {required_years:.0f}"
             ),
         )
     if "how many years" in normalized and "experience" in normalized:
@@ -334,6 +341,20 @@ def answer_question(
             reason="Calculated verified non-overlapping professional experience",
         )
     catalog = answer_catalog(profile)
+    if "high school" in normalized:
+        return GroundedAnswer(
+            category=AnswerCategory.UNKNOWN,
+            requires_review=True,
+            reason="High-school facts require explicit profile data or private answer memory",
+        )
+    if re.search(r"\b(?:university|school)\b", normalized):
+        answer = catalog.get("school")
+        if answer:
+            return answer
+    if re.search(r"\b(?:graduation|graduate)\s+year\b", normalized):
+        answer = catalog.get("graduation year")
+        if answer:
+            return answer
     if "current company" in normalized:
         answer = catalog.get("current company")
         if answer:

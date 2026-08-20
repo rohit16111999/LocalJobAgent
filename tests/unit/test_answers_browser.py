@@ -4,8 +4,11 @@ from unittest.mock import Mock
 from local_job_agent.browser.safety import (
     BrowserDisposition,
     SubmitMode,
+    _application_form_detected,
+    _confirmed_success,
     _matching_option,
     _open_ashby_application,
+    _submission_observation,
     analyze_form_html,
     application_status_for_result,
     submission_allowed,
@@ -154,9 +157,7 @@ def test_qualitative_questions_are_batched_and_remain_review_required() -> None:
 def test_guarded_submission_modes() -> None:
     assert not submission_allowed(SubmitMode.REVIEW)
     assert not submission_allowed(SubmitMode.CONFIRM_ONCE, confirmation="yes")
-    assert submission_allowed(
-        SubmitMode.CONFIRM_ONCE, confirmation="SUBMIT THIS APPLICATION"
-    )
+    assert submission_allowed(SubmitMode.CONFIRM_ONCE, confirmation="SUBMIT THIS APPLICATION")
     assert not submission_allowed(
         SubmitMode.AUTO, auto_submit_enabled=True, explicit_auto_flag=False
     )
@@ -164,21 +165,61 @@ def test_guarded_submission_modes() -> None:
         SubmitMode.AUTO, auto_submit_enabled=True, explicit_auto_flag=True, captcha=True
     )
     assert not submission_allowed(
-        SubmitMode.AUTO, auto_submit_enabled=True, explicit_auto_flag=True,
+        SubmitMode.AUTO,
+        auto_submit_enabled=True,
+        explicit_auto_flag=True,
         required_fields_left=["legal attestation"],
     )
-    assert submission_allowed(
-        SubmitMode.AUTO, auto_submit_enabled=True, explicit_auto_flag=True
-    )
+    assert submission_allowed(SubmitMode.AUTO, auto_submit_enabled=True, explicit_auto_flag=True)
 
 
 def test_submission_status_requires_credible_confirmation() -> None:
-    attempted = analyze_form_html("<form></form>").model_copy(
-        update={"submission_attempted": True}
-    )
+    attempted = analyze_form_html("<form></form>").model_copy(update={"submission_attempted": True})
     assert application_status_for_result(attempted) is ApplicationStatus.SUBMISSION_UNCONFIRMED
+    failed = attempted.model_copy(update={"submission_failed_verification": True})
+    assert (
+        application_status_for_result(failed)
+        is ApplicationStatus.SUBMISSION_FAILED_VERIFICATION
+    )
     confirmed = attempted.model_copy(update={"submission_confirmed": True})
     assert application_status_for_result(confirmed) is ApplicationStatus.SUBMITTED
+
+
+def test_submission_observation_distinguishes_success_and_verification_failure() -> None:
+    page = Mock()
+    page.url = "https://jobs.lever.co/example/abc/apply"
+    page.locator.return_value.inner_text.return_value = (
+        "There was an error verifying your application. Please try again."
+    )
+    confirmed, failed, evidence, response_url = _submission_observation(page)
+    assert not confirmed
+    assert failed
+    assert evidence == "There was an error verifying your application. Please try again."
+    assert response_url == page.url
+
+    page.locator.return_value.inner_text.return_value = "Thanks for applying!"
+    confirmed, failed, evidence, response_url = _submission_observation(page)
+    assert confirmed
+    assert not failed
+    assert evidence == "Thanks for applying"
+    assert response_url == page.url
+
+
+def test_form_resume_captcha_duplicate_and_confirmation_guards() -> None:
+    page = Mock()
+    page.locator.return_value.count.return_value = 0
+    page.get_by_role.return_value.count.return_value = 0
+    assert not _application_form_detected(page)
+    assert not submission_allowed(
+        SubmitMode.AUTO, auto_submit_enabled=True, explicit_auto_flag=True, resume_attached=False
+    )
+    assert not submission_allowed(
+        SubmitMode.AUTO, auto_submit_enabled=True, explicit_auto_flag=True, duplicate_submitted=True
+    )
+    page.locator.return_value.inner_text.return_value = "Please complete the remaining fields"
+    assert not _confirmed_success(page)
+    page.locator.return_value.inner_text.return_value = "Application successfully submitted"
+    assert _confirmed_success(page)
 
 
 def test_routine_employment_availability_and_company_history_are_deterministic() -> None:
@@ -227,7 +268,10 @@ def test_explicit_demographic_preferences_map_semantically() -> None:
     assert gender.category is AnswerCategory.DETERMINISTIC
     assert gender.value == "decline_to_self_identify"
     assert veteran.value == "I am not a protected veteran"
-    assert _matching_option(
-        "No / I do not have a disability",
-        ["Yes, I have a disability", "No, I don't have a disability"],
-    ) == "No, I don't have a disability"
+    assert (
+        _matching_option(
+            "No / I do not have a disability",
+            ["Yes, I have a disability", "No, I don't have a disability"],
+        )
+        == "No, I don't have a disability"
+    )
